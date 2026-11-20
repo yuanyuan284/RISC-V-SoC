@@ -2,6 +2,8 @@
 
 本文件指导后续在本仓库工作的代理。项目进度、原理和实测证据写入 `README.md`、`docs/report.md` 及 `docs/stage3/`，不要把逐次操作日志堆在这里。
 
+`docs/PROGRESS.md` 是现状索引：每次实板验收后，先更新对应的 `docs/stage3/*.md`，再同步该文件的“能力线状态表”和“证据索引”两处，并按其中的状态档位如实升降级（失败记录只追加、不改写）。
+
 ## 目标与边界
 
 - 主线是安路 EF2L45LG144B 上的 Stage 3 RISC-V SoC。保留 UART、FreeRTOS、独立 CPU JTAG 和 Flash/XIP 各自的变体边界；未经设计和验证，不要宣称它们已合并。
