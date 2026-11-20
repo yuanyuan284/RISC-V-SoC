@@ -2,7 +2,7 @@
 
 本文件是"一页看完当前做到哪里"的**索引**，不承担叙事和原理讲解。
 
-- 原理与教学说明：[report.md](report.md)
+- 设计思路、实践思路与基础知识：[report.md](report.md)（八条设计原则、12 条决策复盘、13 节基础与资料链接）
 - 分阶段验收记录：[stage1/](stage1/README.md)、[stage2/](stage2/README.md)、[stage3/](stage3/README.md)、[FreeRTOS](stage3/FREERTOS.md)、[JTAG](stage3/JTAG_DEBUG.md)、[Flash XIP](stage3/FLASH_XIP.md)、[合并实验](stage3/UNIFIED.md)
 - 后续方向与操作边界：[AGENTS.md](../AGENTS.md)
 

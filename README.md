@@ -178,12 +178,13 @@ BootROM 横幅为 `BOOT UART 64K\r\n`。协议头是 `RV32`、小端 32 位长�
 ## 验证记录与资料
 
 - [项目现状快照](docs/PROGRESS.md)：一页看完当前做到哪里、能力线状态档位、本地证据索引与未完成清单
-- [带注释的仿真波形](docs/report.md#127-怎样读这次采集的仿真波形)：十六张图覆盖时钟/复位、Wishbone 译码、Flash SPI/XIP 与回退、缓存、UART、ROM/RAM、CPU JTAG 暂停与 PC、FreeRTOS 中断。它们是 RTL 仿真，不是实板逻辑分析仪记录。九份本地波形已转换为 ModelSim WLF；另用 `script/waves/run_modelsim_flash_read.ps1` 的 `-novopt` 参数在 ModelSim 10.1c **直接运行** Flash 读桥 testbench 并录制 WLF。直接运行只验证了这一项，不代表全部十六张图都由 ModelSim 生成。VCD、WLF、完整日志保存在忽略的 `build/`，图和复现脚本随源码提交。
+- [带注释的仿真波形](docs/report.md#附录-b-波形怎么读16-张图)：十六张图覆盖时钟/复位、Wishbone 译码、Flash SPI/XIP 与回退、缓存、UART、ROM/RAM、CPU JTAG 暂停与 PC、FreeRTOS 中断。它们是 RTL 仿真，不是实板逻辑分析仪记录。九份本地波形已转换为 ModelSim WLF；另用 `script/waves/run_modelsim_flash_read.ps1` 的 `-novopt` 参数在 ModelSim 10.1c **直接运行** Flash 读桥 testbench 并录制 WLF。直接运行只验证了这一项，不代表全部十六张图都由 ModelSim 生成。VCD、WLF、完整日志保存在忽略的 `build/`，图和复现脚本随源码提交。
 - [Stage 3 详细流程](docs/stage3/README.md)
 - [FreeRTOS 实板运行](docs/stage3/FREERTOS.md)：定时器、中断控制器、抢占/队列、UART 验收和复现
 - [独立 RISC-V JTAG 调试](docs/stage3/JTAG_DEBUG.md)：原理、完整 RAM 仿真、GDB、H3 接线和实板验收
 - [实板验收与边界](docs/stage3/HARDWARE_VALIDATION.md)：两份应用、六类错误帧和恢复执行
-- [中文原理报告与答辩准备](docs/report.md)
+- [设计思路、实践思路与基础知识](docs/report.md)：八条贯穿设计原则、12 条关键决策复盘（含"为什么不选另一种方案"）、13 节基础知识与资料链接、证据分级与不可宣称清单、答辩问答。
+- [Notion 导入包](docs/report.md#附录-c-资料索引)：`python script/export_notion_bundle.py` 把报告拆成一页一章的 Markdown 包（12 章 + 索引页 + 16 张图），产物在 `build/notion/` 与 `build/notion.zip`，用 Notion 的 Import → Markdown & CSV 导入。
 - [后续工作方向](AGENTS.md)
 - [Stage 2 历史](docs/stage2/README.md) 与 [ChipWatcher 问题](docs/stage2/CHIPWATCHER_TIMING.md)
 
