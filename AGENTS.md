@@ -4,38 +4,39 @@
 
 `docs/report.md` 是设计叙事：回答“为什么这样设计、不选什么、代价是什么”，并附基础知识与资料链接；改动设计取舍时要同步更新其中的原则与决策复盘。
 
-`docs/PROGRESS.md` 是现状索引：每次实板验收后，先更新对应的 `docs/stage3/*.md`，再同步该文件的“能力线状态表”和“证据索引”两处，并按其中的状态档位如实升降级（失败记录只追加、不改写）。
+`docs/PROGRESS.md` 是现行现状索引：每次实板验收后，先更新对应的 `docs/stage3/*.md`，再同步该文件的“能力线状态表”和“证据索引”两处，并按其中的状态档位如实升降级（失败记录只追加、不改写）。
 
 ## 目标与边界
 
-- 主线是安路 EF2L45LG144B 上已实板验收的 Stage 3 合并版（FreeRTOS、Flash XIP、CPU JTAG）。UART 裸机及各独立变体保留作对照，回归结果归入实际测试的位流。
-- 继续完善 MCU 用户区的 Flash 编程、可复现的 OpenOCD 流程和掉电启动验证。优先解决实测发现的问题，再增加功能。
-- 区分 FPGA 配置 JTAG（AL-Link）与 FPGA 普通 I/O 上的 CPU JTAG（IoTelic FT2232H）。CPU JTAG 烧录脚本只处理 MCU 用户区，不负责写 FPGA 配置位流。
-- Flash 单启动分区约定：物理 `0x00000..0x4ffff` 为 FPGA 配置预留区，`0x50000..0x7ffff` 为 MCU 用户区。不考虑 Multi Boot；不要把未分配区当成自动启动的程序槽。
+- **当前活跃主线已彻底切换为 Digilent Arty A7-35T（`xc7a35ticsg324-1L`，Rev E）+ Vivado 2024.2**。目标是将完整 RISC-V SoC（UART 加载、FreeRTOS、CPU JTAG/GDB、QSPI Flash XIP 与写控制器、双槽断电安全更新）完整移植到 Arty A7-35T，并在此基础上做主频、微架构与外设扩展。
+- **历史安路 EF2L45LG144B + TD 5.6.5 阶段归档保留**（`docs/stage1/`–`docs/stage3/` 及旧脚本/约束仅作参考对照，本机 TD 许可证已过期，不再作为新功能开发目标；安路历史实板证据不得移植宣称为 Arty A7-35T 已通过）。
+- **严格区分配置接口与调试/存储边界**：
+  - FPGA SRAM 易失配置使用 Vivado Hardware Manager 经板载 FTDI JTAG（目标带通道后缀，如 `*/Digilent/210319B0C531A`）；串口为 `COM5`（115200 8N1）。
+  - Artix-7 35T 未压缩配置位流约 2.19 MiB，**严禁在 Arty A7 上沿用旧安路版的 `0x50000` 用户区偏移**。在实板读出板载 16 MiB QSPI Flash 的 JEDEC ID、擦除扇区几何及配置位流边界并由用户确认前，不得对板载 QSPI Flash 执行擦写。
 
 ## 工作顺序
 
 1. 先读相关 RTL、固件、脚本和文档，检查 `git status`；保留用户已有改动，不重置或清理无关文件。
-2. 修改后运行对应单元测试与 RTL 仿真。涉及 TD 位流时检查综合、布局布线、资源及 setup/hold 报告；仿真和文件级比较不得冒充实板验收。
-3. 实板操作先核对工具、连接、当前位流和目标地址。只读探测、RAM 测试、FPGA SRAM 配置、Flash 持久擦写须分别记录，不能混为一次成功。
-4. Flash 持久擦写前，确认用户对本次目标范围的授权，保留可用备份，核对分区和待写镜像。写后读回并比较相关扇区；需要证明未影响其他区域时，做整片逐字节比较。失败或 `.partial` 文件不能计为有效备份。
-5. 把可复现命令、证据、限制和下一步写入对应文档。只记录实际完成的检查；不要自动推送 GitHub，除非用户明确要求。
+2. 修改后运行对应主机测试（`python3 -B script/run_tests.py`）与 RTL 仿真。涉及 Vivado 位流时必须检查综合/布线资源报告、route status、setup/hold 时序与 DRC 报告；仿真和文件级比较不得冒充实板验收。
+3. 实板操作先核对工具、USB/JTAG/COM 连接、当前位流和目标地址。只读探测、RAM 测试、FPGA SRAM 配置、QSPI Flash 持久擦写须分别记录，不能混为一次成功。
+4. QSPI Flash 持久擦写前，必须确认用户对本次目标地址范围的明确授权，先做可读回验证的完整备份，核对分区边界和待写镜像；写后逐扇区/整片读回比对。失败或 `.partial` 文件不能计为有效备份。
+5. 把可复现命令、证据路径、限制和下一步写入对应文档。只记录实际完成的检查；不要自动推送 GitHub，除非用户明确要求。
 
-## 后续规划与推进策略
+## 迁移与推进路线（Arty A7-35T + Vivado 2024.2）
 
-用户未指定下一项任务时，优先推进以下里程碑。第 1 项需要板卡配合；等待实板条件期间，可并行做第 2 项的设计和仿真、第 3 项的整机慢测。
+完整工作列表与当前进度见 [docs/PROGRESS.md](docs/PROGRESS.md)。用户未指定具体任务时，按以下顺序推进：
 
-1. **复验合并版冷启动，定位 Type-C/USB 间歇失联。** 沿用三次冷启动和十分钟心跳的接线作为对照。固定线材和主机端口，外接 CPU JTAG 五线断开，保留独立 COM3 监听；记录板端供电、板载 AL-Link 枚举和串口输出的时间。建议首轮目标为连续 10 次冷启动及随后 1 小时心跳观察。每次在 `LISTEN_READY` 后重新上电，要求捕获 `BOOT FLASH`、`FREERTOS PASS`、UART IRQ 通过和三条递增心跳；长测沿用 5 秒心跳间隔阈值，并检查重启标记。失联时先保存现场，再逐项替换线材或端口。报告实际通过次数、观察时长和最大间隔；只有对照试验支持原因时才关闭根因排查。复跑入口和历史失败见 [合并版验收记录](docs/stage3/UNIFIED.md)。
-2. **让 MCU 应用更新可从断电中恢复。** 先在 192 KiB 用户区内算清两个应用槽、提交记录和擦除扇区的容量，核对两个槽的 XIP 链接地址、现有单槽镜像兼容性及 BootROM 空间。设计启动选择和提交顺序，保留有效旧镜像直至新镜像完整校验通过。先在主机模型和整机仿真中分别中断擦除、写入、校验和提交，重启后应运行完整的旧版或新版；两份镜像均无效时应能用 UART 恢复。方案可行后，按“工作顺序”中的 Flash 擦写流程验证更新前后版本、断电恢复和配置区逐字节一致性。现行镜像格式和读回方法见 [Flash XIP 记录](docs/stage3/FLASH_XIP.md)。**设计稿已完成，待评审：[双槽更新设计](docs/stage3/FLASH_UPDATE_DESIGN.md)**；容量与地址定稿后才能改 BootROM。
-3. **补齐 Stage 3 UART 加载边界。** 给整机慢测保留进度和足够的超时窗口，跑完 61,440 字节合法 BIN 的接收、CRC 校验和 RAM 执行，再确认超限帧被拒后仍可正常换载。在 UART 裸机位流上运行应用 A，仅按 SW2 复位后上传应用 B，以两份应用各自的串口输出验收。分别记录整机仿真和实板结果。操作入口见 [Stage 3 UART 记录](docs/stage3/README.md)。
-4. **按应用需求扩展外设。** 有具体用例时一次选择一项，例如用 GPIO 驱动板外信号或用 WDT 恢复卡死任务。先用最小固件和独立变体验证，再评估合入主线。合并版当前布局仅余 15 个 mslice；以同器件、同约束的 TD 布局布线报告比较 mslice、LUT、BRAM 和时序。满足 25 MHz、setup/hold 零违例，并在合并版复验 XIP 冷启动、RTOS 心跳和 JTAG 调试后，再纳入主线。资源超限时保留独立变体，用布局报告决定是否值得精简现有逻辑。
+1. **W0 — 基线收口与构建去 TD 化**：解耦 Arty 构建对 `prepare_td_project.py` 的依赖；在 XDC 中补齐 `CFGBVS`/`CONFIG_VOLTAGE` 并消除 Vivado `REQP-1839/1840` RAMB 异步复位告警；在 Arty A7 实板补测 42,424 B newlib 应用、BTN0 按键换载 A→B 及满载边界；收编 Vivado SRAM 下载脚本。
+2. **W1 — 排查板载 FTDI/USB 间歇掉线（可并行）**：固定线材和主板后置 USB 口，记录 Kernel-PnP 事件并做连续多轮下载/串口长测，定位 2026-11-24 掉线根因前不宣称长期稳定。
+3. **W2 — 移植 FreeRTOS V11.1.0**：将 `stage3_rtos_top`（CLINT/PLIC/事件寄存器）与 `VexRiscvRtos` 接入 Vivado 工程，完成 25 MHz 下 L0–L3 实板验收（1000 Hz tick、抢占、队列、UART IRQ、心跳）。
+4. **W3 — 移植 CPU JTAG / OpenOCD / GDB**：选定 `BSCANE2` 单线隧道或 Pmod 外接 FT2232H，在 Arty A7 上完成 TAP 识别、64 KiB RAM 读写、软/硬件断点、单步与 GDB 源码级调试验收。
+5. **W4 — 移植板载 QSPI Flash XIP + 写控制器**：先实板只读探测 JEDEC ID 与扇区几何，定稿 16 MiB 分区；以 `STARTUPE2` + QSPI 引脚替换 `EF2_PHY_INTFLASH`，将 `stage3_flash_read` 与 `stage3_flash_writer` 参数化扩展至 24 位地址与可配置硬件写保护下界，先仿真后走授权备份流程完成 L4 持久冷启动验收。
+6. **W5 — 合并版 + 双槽断电安全更新**：整合 FreeRTOS + XIP + 写控制器 + JTAG 为 `arty_a7_unified` 主线位流，并按 [双槽更新设计](docs/stage3/FLASH_UPDATE_DESIGN.md) 落地 M2.1（双槽 BootROM + 记录扇区 + 受控写入）与 M2.2（RAM 常驻串口更新器），完成断电恢复与长时间稳定性验收。
+7. **W6 — Artix-7 架构与外设扩展**：建立 `GenArtyCpu.scala`（开启寄存器前递、恢复 `mcycle`、多硬件断点、提频至 50/100 MHz），按需增加 Arty 板载 GPIO/LED/BTN/SW、WDT、更大缓存或 RAM，并全面更新 `README.md` 与 `docs/report.md`。
 
-## 已有实板依据与操作要点
+## 实板操作要点（Arty A7-35T）
 
-- 2026-10-22 已在物理 `0x50000..0x50fff` 真正更新 XIP 演示程序为 `HELLO,YUAN! XIP V2`：写前/写后整片双读备份按规划逐字节一致，CPU `reset run` 后 COM3 收到新文字。用户随后报告开发板断电重上电；只读 JTAG 看到旧版持久位流状态 `0x0`、V2 应用扇区哈希匹配、PC 位于 XIP 区且循环计数增长。上电瞬间 COM3 未同步捕获，不能称为完全独立、无调试线的启动验收。旧扇区恢复文件在 `build/flash/backups/xip_update_v2_20261022_0142/`；单槽原地更新不具备断电原子性。
-- OpenOCD MCU 用户区编程、需要 0->1 的扇区擦除恢复，以及自动分段双读 Flash 备份均已有实板证据，详见 `docs/stage3/FLASH_XIP.md`。继续关注长时间 JTAG 链路可靠性，不将一次成功等同于长期稳定。
-- 新版 Flash 写控制器位流已持久烧入配置 Flash，`verify_spi` 与烧写前后整片比对通过；用户确认开发板重上电且未用 TD 下载后，CPU JTAG 读到 XIP 区 PC 和增长的循环计数。完全脱离调试线的独立上电和本轮 COM3 启动横幅仍未验证。
-- 2026-10-22 的 16 字节批量页编程已通过本地 RTL/RV32 仿真、83 项主机测试和 TD 时序；SHA256 `152cadf20cb9390ee75a1a55fc4d85b414fa1d74dfba61b7a8a7f7a1e69a8f81` 的位流**当时仅配置到 FPGA SRAM**，测试扇区实板写入阶段由 33.663 秒降至 11.213 秒。测试扇区恢复后，前后两份 512 KiB 双读备份逐字节相同。不要把这次临时 SRAM 验证写成当时的持久升级。
-- 合并位流和 FreeRTOS XIP 应用已持久写入并读回；合并版完整调试回归、64 KiB RAM 逐字节读回、三次板载 Type-C 断电冷启动和重插 Type-C 后的十分钟心跳均通过，详见 `docs/stage3/UNIFIED.md`。PotatoPie V3.0 的 AL-Link Mini 是板载下载器，H2/H3 是扩展排针；外接 CPU JTAG 五线取下、未使用 TD 下载，不等于板上没有 AL-Link。后续优先定位板载 Type-C/USB 曾间歇失联的原因，并做更长周期稳定性观察；不要把有限时长通过等同于永久可靠。
-- 验收时明确记录板端物理接线、主机设备列表、供电/监听时序及是否运行 TD；用户确认与工具实测分别陈述。单次冷启动不能代替长期稳定性，多项旧变体通过也不能代替合并位流验收。
-- 合并版 GDB 源码级只读定位已实板通过；这套 OpenOCD/GDB 组合仅 `detach` 后 CPU 曾继续暂停。退出前用 `monitor resume`，随后 `detach`，再核对 COM3 心跳；详见 `docs/stage3/UNIFIED.md`。
+- 2026-11-25 已完成 `arty_a7_stage3_uart.bit` 的 L3 实板验收：Vivado 经 `localhost:3121/xilinx_tcf/Digilent/210319B0C531A` 配置 SRAM（`DONE=1`），COM5 收到 `BOOT UART 64K` 并上传 144 B `app_a.bin`，CRC32 通过且输出 `APP A: UART loaded C!`（见 `build/arty_a7_uart/hardware_20261125_120147/`）。
+- Vivado Hardware Manager 枚举的 Digilent JTAG 目标带通道后缀 `A`（如 `210319B0C531A`），不要用不含后缀的 USB 父设备序列号精确匹配。
+- OpenOCD/GDB 组合若仅 `detach` 可能导致 CPU 停在暂停态：退出调试前应先 `monitor resume` 再 `detach`，并通过串口输出确认恢复运行。
+- 验收文档必须明确记录物理接线、USB/COM 枚举状态、Vivado/上传脚本命令与证据目录，区分工具实测与人工确认。

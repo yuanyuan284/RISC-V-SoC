@@ -6,6 +6,8 @@
 
 当前主线是 **Stage 3**。2026-10-13 实板已验证两份 42424 字节应用的下载、CRC32、RAM 执行和 newlib `printf/snprintf`，包括 `FLOAT=3.25`、`errors=0`、`STAGE3 PASS`。完整记录见 [实板验收](docs/stage3/HARDWARE_VALIDATION.md)。Stage 1/2 保留为历史实验，不能把它们的小容量参数当成当前系统参数。
 
+**Arty A7‑35T 移植基线**复用 Stage 3 UART 加载器，可用 Vivado 构建 25 MHz 位流。已实板验证 JTAG 下载至 SRAM、UART 上传 144 字节应用、CRC 校验和 RAM 执行。板卡约束、构建命令和验收记录见 [Arty A7‑35T](docs/stage3/ARTY_A7_UART.md)。
+
 **FreeRTOS V11.1.0 已于 2026-10-15 在真实 FPGA 上运行。** 新 `stage3_rtos_top` 加入 CLINT 定时器/软件中断和精简 PLIC，1000 Hz tick 驱动抢占式任务调度；寄存器保存、嵌套临界区、队列、ISR 通知和真实 UART 中断均通过，三次后续心跳持续增长。TD 25 MHz 时序 0 setup/hold。通过原 BootROM + UART 下载 15544B BIN，不需要独立 JTAG 调试器。原理、构建和实板证据见 [FreeRTOS](docs/stage3/FREERTOS.md)。
 
 **合并实验（配置 Flash 已更新，上电后 FreeRTOS 持续运行）：** 同一颗候选 CPU 集成 FreeRTOS 中断/CSR、4 KiB 单路指令缓存和独立 CPU JTAG，并接上 Flash XIP、写控制器与 RTOS 外设。TD 布局为 **1105/1120 mslice**，25 MHz 时序 0 setup/hold 违例。15908 B FreeRTOS XIP 镜像已持久写入 MCU 用户区物理 `0x50000..0x53fff`；合并位流也已持久烧入配置 Flash，TD `verify_spi` 和写前/后各两次整片 512 KiB 读回通过，MCU 用户区 0 字节变化。预先开启 COM3 监听后重上电，同一次监听捕获 `BOOT FLASH`、FreeRTOS 启动、UART IRQ、自检通过和三次递增心跳。CPU JTAG 已读到 TAP `0x10002fff` 和外设标识，完成合并版全 64 KiB RAM/GDB 实板回归；板载 Type-C 重插后又完成三次冷启动验收。用户确认板端外接 CPU JTAG 已取下，期间未用 TD 下载；板载 AL-Link 仍在板上。详见 [合并实验](docs/stage3/UNIFIED.md)。

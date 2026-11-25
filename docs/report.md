@@ -104,6 +104,7 @@ Stage 1/2 的 1 KiB / 896 B 参数**不能用来描述现状**；C 盘旧工作�
 - 加 Flash 时先做**只读**桥——`stage3_flash_read.v` 只实现 `03h` 一条 SPI 命令，一个字都不多写。
 - 加写控制器时，先单字节编程，实板过了才做 16 B 页编程，并且**保留旧的单字节命令**，让旧位流自动回退。
 - 加合并版时，先 `-Test bootrom`、`-Test jtag`、`-Test jtag-bootrom` 三项单跑，最后才跑全镜像 ModelSim 回归。
+- 移植 Arty A7‑35T 时，从同一份 UART BootROM 和 Wishbone 顶层建立 25 MHz 基线。先验证时钟、BRAM 推断和串口，后续单独验证配置 Flash 访问和 CPU JTAG。
 
 **反面教训**：早期 Stage 2 的私有 69 位 JTAG 加载器，同时引入自定义 IR 映射、安路用户扫描链和 ChipWatcher 插入逻辑。三个未知量耦合，最后连"缺 IR 映射"还是"removal 时序违例"都分不清，只能整体放弃。现在 `riscv-debug.cfg` 里明确写 `jtag newtap soc cpu -irlen 5 -expected-id 0x10002fff`——**不猜 IR，教训写进流程而不是写进注解**。
 
@@ -242,6 +243,7 @@ Stage 1/2 的 1 KiB / 896 B 参数**不能用来描述现状**；C 盘旧工作�
 - **不选什么**：更大 ROM（无收益，且 BRAM 只剩 2 个）；把应用直接编进位流（失去可更新性）。
 - **代价**：RAM 用 4 种 BRAM 原语拼成（1×256K + 1×128K + 6×32K），bank 选择需要额外寄存一拍；`stage3_ram` 必须记录 `bank_select` 才能保证读回数据来自刚才请求的 bank。
 - **证据**：`tb_stage3_memory.v` 覆盖全 8 KiB ROM / 64 KiB RAM、16 种字节使能、bank 边界与复位保持。
+- **Arty A7 实现**：用同步数组推断 Artix‑7 Block RAM，保留同一拍的读数据和 ACK、独立字节写使能与复位保持。两种器件分别维护存储实现，用同一测试台比对总线行为，分别用实现报告检查 BRAM 映射。8 KiB ROM 仍从同一个 BootROM BIN 按小端格式初始化。见 [Arty A7‑35T](stage3/ARTY_A7_UART.md)。
 
 ## D4 自研 CLINT 子集与精简 PLIC，而不是引入完整 RISC-V 中断控制器
 

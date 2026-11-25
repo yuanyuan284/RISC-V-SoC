@@ -44,7 +44,10 @@ def expect(serial, wanted):
                            f"following bytes {following!r}; reset board before retry")
 
 
-def transfer(serial, frame, expected_output=b"", *, banner=BANNER, progress=None):
+def transfer(serial, frame, expected_output=b"", *, banner=BANNER, progress=None,
+             chunk_size=1):
+    if not 1 <= chunk_size <= 64:
+        raise ValueError("chunk_size must be in 1..64")
     # Wait for a fresh reset banner; never silently transmit into an application.
     received = serial.read_until(banner)
     if not received.endswith(banner):
@@ -67,12 +70,18 @@ def transfer(serial, frame, expected_output=b"", *, banner=BANNER, progress=None
             raise RuntimeError("Short serial write")
         expect(serial, b"A")
     expect(serial, b"H")
-    for index, byte in enumerate(frame[16:], 1):
-        if serial.write(bytes([byte])) != 1:
+    payload = frame[16:]
+    total = len(payload)
+    sent = 0
+    while sent < total:
+        chunk = payload[sent:sent + chunk_size]
+        if serial.write(chunk) != len(chunk):
             raise RuntimeError("Short serial write")
-        expect(serial, b"A")
-        if progress and (index % 1024 == 0 or index == len(frame) - 16):
-            progress(index, len(frame) - 16)
+        expect(serial, b"A" * len(chunk))
+        prev = sent
+        sent += len(chunk)
+        if progress and (sent // 1024 > prev // 1024 or sent == total):
+            progress(sent, total)
     expect(serial, b"G")
     if expected_output:
         output = serial.read_until(expected_output)

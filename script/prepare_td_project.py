@@ -3,27 +3,7 @@ import argparse
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def prepare_uart(output):
-    uart = (ROOT / 'rtl/common/uart_wb.v').read_text()
-    needle = "if (i_reset) begin\n        o_wb_ack <= 1'b0;"
-    if needle not in uart:
-        raise ValueError('UART reset block changed; inspect before patching')
-    uart = uart.replace(needle, needle + '\n        rx_fifo_r_stb <= 0;'
-                        '\n        tx_fifo_w_stb <= 0;\n        o_wb_dat <= 0;')
-    uart = uart.replace("rx_fifo_r_stb <= 1'b1;", "rx_fifo_r_stb <= !i_wb_we && !rx_fifo_empty;")
-    (output / 'uart_wb_stage2.v').write_text(uart, encoding='ascii')
-    for name in ('rx', 'tx'):
-        uart = (ROOT / f'rtl/common/uart_{name}.v').read_text()
-        uart = uart.replace(f'module uart_{name} (', f'module uart_{name} #(parameter DATA_WIDTH = 16) (')
-        uart = uart.replace('    parameter DATA_WIDTH = 16;', '')
-        if name == 'rx':
-            uart = uart.replace('    reg [1:0] state = s_IDLE;', '    reg [1:0] state;')
-            uart = uart.replace('        s_STOP = 2;', '        s_STOP = 2;\n    initial state = s_IDLE;')
-        (output / f'uart_{name}_stage2.v').write_text(uart, encoding='ascii')
-    return [output / f'uart_{name}_stage2.v' for name in ('rx', 'tx', 'wb')]
+from prepare_uart_rtl import ROOT, prepare_uart
 
 
 def write_project(path, name, top, sources, constraint='uart'):

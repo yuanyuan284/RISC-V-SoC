@@ -1,158 +1,171 @@
-# 项目现状快照
+# 项目现状快照（Arty A7-35T / Vivado 主线）
 
-本文件是"一页看完当前做到哪里"的**索引**，不承担叙事和原理讲解。
+本文件是"一页看完当前做到哪里"的**现行状态索引**，只记录当前主线平台（**Digilent Arty A7-35T + Vivado 2024.2**）的实测事实、证据路径与迁移进度。
 
-- 设计思路、实践思路与基础知识：[report.md](report.md)（八条设计原则、12 条决策复盘、13 节基础与资料链接）
-- 分阶段验收记录：[stage1/](stage1/README.md)、[stage2/](stage2/README.md)、[stage3/](stage3/README.md)、[FreeRTOS](stage3/FREERTOS.md)、[JTAG](stage3/JTAG_DEBUG.md)、[Flash XIP](stage3/FLASH_XIP.md)、[合并实验](stage3/UNIFIED.md)
-- 后续方向与操作边界：[AGENTS.md](../AGENTS.md)
+- Arty A7-35T 移植与实板记录：[ARTY_A7_UART.md](stage3/ARTY_A7_UART.md)
+- 双槽断电安全更新设计稿：[FLASH_UPDATE_DESIGN.md](stage3/FLASH_UPDATE_DESIGN.md)
+- 设计思路与决策复盘：[report.md](report.md)
+- 工作规则与主线方向：[AGENTS.md](../AGENTS.md)
+- 历史归档（已停止作为活跃主线）：安路 EF2L45LG144B + TD 5.6.5 阶段的完整验收记录归档于 [stage1/](stage1/README.md)、[stage2/](stage2/README.md)、[stage3/README.md](stage3/README.md)、[FREERTOS.md](stage3/FREERTOS.md)、[JTAG_DEBUG.md](stage3/JTAG_DEBUG.md)、[FLASH_XIP.md](stage3/FLASH_XIP.md)、[UNIFIED.md](stage3/UNIFIED.md)，**不可直接等同于 Arty A7-35T 实板结论**。
 
-**快照日期：2026-10-23（实板证据）／2026-11-20（文档复核与主机测试复跑）。**
+**快照日期：2026-11-25 20:30（W0 全部闭环：去 TD 化、DRC 告警清零、板载状态 LED、42 KiB / 60 KiB 满载及物理 BTN0 换载 A→B 实板全部通过）。**
 
 ## 0. 维护规则
 
-1. 每次实板验收后，**先**更新对应的阶段文档（`docs/stage3/*.md`），**再**只改本文件的"能力线状态表"和"证据索引"两处，避免同一结论写在三个地方。
-2. 状态只有四档，不要用"基本完成"之类的词：
+1. 每次实板验收后，**先**更新对应的阶段/板卡文档（`docs/stage3/*.md`），**再**同步本文件的"能力线状态表"和"证据索引"两处。
+2. 状态只有四档，不用模糊表述：
 
    | 档位 | 含义 |
    |---|---|
-   | 未开始 | 没有设计也没有仿真 |
-   | 仿真通过 | 只有 RTL/主机测试，未上板 |
-   | 实板·易失 | 位流只在 FPGA SRAM 中运行过 |
-   | 实板·持久 | 位流/应用写在片内 Flash，经断电重上电验证 |
+   | 未开始 | 尚未在 Arty A7-35T / Vivado 上实现或验证 |
+   | 仿真通过 | 仅完成主机测试（L0）与 RTL 仿真（L1），未上板 |
+   | 实板·易失 | Vivado 位流仅下载至 FPGA SRAM 运行（L3），断电不保持 |
+   | 实板·持久 | 位流与 MCU 镜像写入板载 QSPI Flash，经断电重上电验证（L4） |
 
-3. 证据文件在本地 `build/`，**不进入 Git**。本文件只记录路径与日期；哈希、日志原文、逐条断言以对应阶段文档为准。
-4. 失败记录只追加、不改写。状态回退（例如本来通过、后来复发失败）时，在本文件表格里如实降档并注明日期。
+3. 证据文件保存在本地 `build/`（不入 Git）；本文件只索引路径、日期和核心结果。
+4. 失败记录只追加、不改写；状态复发回退时如实降档并注明日期。
 
 ## 1. 项目识别
 
 | 项 | 值 |
 |---|---|
-| 主工程目录 | `D:\demo14_vexriscv_stage1_resource_safe_fixed` |
-| 版本库 | `main`，13 次提交，2026-10-13 起，与 `origin/main`（`github.com/yuanyuan284/RISC-V-SoC`）一致，工作区干净 |
-| 工具链（本机） | RISC-V GCC `xPack riscv-none-elf-gcc 15.2.0-1`、Python 3.10+、Icarus Verilog、ModelSim 10.1c、安路 TD 5.6.5、支持 RISC-V 的 OpenOCD |
-| 工具根目录 | `D:\risc-v`（toolchain / simulator），TD 在 `D:\TD_5.6.5_Release_119.222` |
-| 开发板 | PotatoPie V3.0，EF2L45LG144B；RX=P59、TX=P60、复位=P55；串口 COM3 @115200 8N1 |
-| 下载/调试器 | AL-Link Mini（**板载**，配置 FPGA 位流）＋ IoTelic FT2232H（外接排针，CPU JTAG，TAP `0x10002fff`） |
-| 前身工作区（勿混用参数） | `C:\Users\yuanj\Downloads\cs\soc`（2026-10-11，1 KiB ROM / 16 KiB RAM 的 UART boot 版本） |
+| 主工程目录 | `D:\demo14_vexriscv_stage1_resource_safe_fixed`（WSL2 路径 `/mnt/d/demo14_vexriscv_stage1_resource_safe_fixed`） |
+| 版本库 | `main`，`HEAD = ef18b6a`（16 次提交，领先 `origin/main` 3 次提交，未推送）；工作区含未提交的 Arty A7-35T 移植基线改动 |
+| 活跃硬件平台 | Digilent **Arty A7-35T Rev E**（PCB `PB200-319`，器件 `xc7a35ticsg324-1L`） |
+| 板卡接口（已用） | 100 MHz 时钟=`E3`、BTN0 高有效复位=`D9`、USB-UART RX=`A9` / TX=`D10`、状态 LED `LD4..LD7`=`H5/J5/T9/T10`；串口 `COM5` @115200 8N1 |
+| 下载与调试接口 | 板载 Digilent FTDI `0403:6010`（USB 序列号 `210319B0C531`，Vivado JTAG 目标 `localhost:3121/xilinx_tcf/Digilent/210319B0C531A`，通道 B 为 `COM5`）；另有外接 IoTelic FT2232H 备用 |
+| 活跃工具链 | **Vivado 2024.2**（`D:\Xilinx\Vivado\2024.2\bin\vivado.bat`）、RISC-V GCC（`xPack riscv-none-elf-gcc 15.2.0-1`）、Python 3.12（WSL）/ 3.13（Windows）、Icarus Verilog、ModelSim 10.1c、OpenOCD |
+| 停用工具说明 | 安路 TD 5.6.5 许可证已过期（2026-11-24 回归实测在 `optimize_rtl` 终止），不再作为主线构建工具 |
 
 ## 2. 一句话结论
 
-在单颗安路 EF2L45LG144B 上做出了一个**可换应用、可跑 RTOS、可在线调试、可断电自启动**的 RISC-V SoC：裸机 UART 加载 → FreeRTOS 抢占式内核 → 独立 CPU JTAG/GDB → 片内 Flash 上电 XIP 与写控制器 → 最后合并成一颗 CPU、一个位流并完成实板验收。
+项目开发主线已切换至 **Digilent Arty A7-35T + Vivado 2024.2**。**W0 Stage 3 UART 裸机加载基线已全部闭环**：L0 169 项主机测试（148 通过、21 跳过），L1 LED/存储/生产波特率与边界仿真，L2 Vivado 25 MHz + 100 MHz 双时钟域零违例布线（DRC 关键告警清零），L3 实板 JTAG 写 SRAM（`DONE=1`）并通过 COM5 完成六类非法帧恢复、42,456 B newlib 应用 A/B、61,440 B 满载镜像以及不重配 FPGA 仅按物理 `BTN0` 换载 A→B 的全套验收；FreeRTOS、CPU JTAG/GDB、板载 16 MiB QSPI Flash XIP/双槽更新及架构提频按迁移工作列表（W1–W6）逐项推进。
 
-## 3. 平台与地址地图
+## 3. 平台架构与地址地图（Arty A7-35T）
+
+### 3.1 当前已落地的基线（Stage 3 UART）
 
 | 项 | 现状 |
 |---|---|
-| 时钟/复位 | 板载 10 MHz → PLL 25 MHz，同步复位 |
-| CPU | VexRiscv，RV32IM + Zicsr + 机器模式异常/中断；合并版另含 4 KiB 单路指令缓存、Debug Module、JTAG TAP/DTM、**1** 个硬件断点槽、去掉了 `mcycle` CSR |
-| 总线 | 指令/数据双 Wishbone + 仲裁 + 地址译码；未知地址与 ROM 写入返回总线错误 |
-| 启动 | 复位从 `0x20000000` 取指；Flash BootROM 先校验用户区 XIP 镜像，失败才回退 UART 加载 |
+| 时钟/复位 | 板载 100 MHz（`E3`）→ `MMCME2_BASE` + `BUFG` 生成 25 MHz；上电移位释放 + BTN0（`D9`）同步复位 |
+| CPU | VexRiscv（RV32IM + Zicsr），复位向量 `0x20000000` |
+| 存储器 | 同步数组推断 Artix-7 BRAM：8 KiB BootROM（2×RAMB36，`bootrom.words.hex` 初始化）+ 64 KiB RAM（16×RAMB36，4 路字节写使能，复位保持） |
+| 总线与外设 | 双 Wishbone + 仲裁 + 地址译码；UART（`0x40001000`，8 B TX/RX FIFO，115200 8N1） |
 
-| 地址 | 用途 |
-|---|---|
-| `0x20000000..0x20001fff` | 8 KiB BootROM（只读，位流内初始化） |
-| `0x80000000..0x8000efff` | 60 KiB 应用/数据/BSS/堆；BIN 上限 61440 B |
-| `0x8000f000..0x8000ffff` | 顶部 4 KiB 栈，初始 SP = `0x80010000` |
-| `0x30000000` | 片内 Flash XIP 只读窗口 |
-| `0x40001000` | UART 寄存器 + RX/TX FIFO |
-| `0x40004000` | Flash 写控制器（4 KiB 扇区擦除、单字节编程、16 B 批量页编程） |
-| `0x02000000` / `0x0c000000` / `0x40002000` | CLINT / PLIC / 测试事件寄存器（RTOS 及合并版） |
+### 3.2 统一地址地图（已落地 + 迁移目标）
 
-Flash 单启动分区（不考虑 Multi Boot）：物理 `0x00000..0x4FFFF` 为 320 KiB 配置预留区，`0x50000..0x7FFFF` 为 192 KiB MCU 用户区。
-
-## 4. 五条能力线状态
-
-| # | 能力 | 状态 | 关键实测结果 | 记录位置 |
-|---|---|---|---|---|
-| 1 | UART 加载裸机（Stage 3） | 实板·易失 | 两份各 **42424 B** 应用下载、CRC32、RAM 执行、newlib `printf`（`FLOAT=3.25`/`errors=0`/`STAGE3 PASS`）；六类非法帧拒收后恢复执行 | [stage3/README](stage3/README.md)、[HARDWARE_VALIDATION](stage3/HARDWARE_VALIDATION.md) |
-| 2 | FreeRTOS V11.1.0 | 实板·易失 | 1000 Hz tick、抢占、上下文保存、嵌套临界区、队列、ISR 通知、真实 UART IRQ 全通；6 个应用任务 + idle | [FREERTOS](stage3/FREERTOS.md) |
-| 3 | 独立 CPU JTAG 调试 | 实板·易失（独立位流）+ 实板·持久（合并位流） | 100 kHz：TAP `0x10002fff`、ELF、指令/源码单步、软硬件断点、**65536 B 逐字节下载/读回**、换码后缓存一致性；合并版 `full_suite_passed=true` | [JTAG_DEBUG](stage3/JTAG_DEBUG.md)、[UNIFIED](stage3/UNIFIED.md) |
-| 4 | Flash XIP + 持久启动 + 写控制器 | 实板·持久 | 位流经 `program_spi`/`verify_spi` 写入并读回；XIP 应用真更新为 `HELLO,YUAN! XIP V2`；MCU 固件在物理 `0x60000` 写入 `MCU!`；16 B 页编程写入阶段 33.663 s → **11.213 s（约 3.0×）** | [FLASH_XIP](stage3/FLASH_XIP.md) |
-| 5 | 合并版：RTOS + XIP + JTAG | 实板·持久 | 三次板载 Type-C 断电冷启动全过；**600 s 连续 587 条递增心跳**、最大间隔 2.935 s、无重启；GDB 源码级定位 + 单断点 + 单步 + 恢复心跳 | [UNIFIED](stage3/UNIFIED.md) |
-
-当前**唯一持久运行的系统**是合并版：配置区 = `stage3_unified.bit`，用户区 `0x50000` 起 = `freertos_xip.xip`（15908 B）。其余四个变体是各自独立的位流/工程，**证据不能互相移植**。
-
-## 5. 资源与时序快照（TD 5.6.5，EF2L45LG144B）
-
-物理（place 后）口径：
-
-| 变体 | LUT | REG | BRAM | 时序 |
-|---|---:|---:|---:|---|
-| Stage 3 UART 裸机 | 2730/4480 (60.9%) | 1252 (27.9%) | 10/12 | 0 setup / 0 hold |
-| RTOS-only | 3138/4480 (70.0%) | 1483 (33.1%) | 10/12 | 0 / 0 |
-| 独立 JTAG | 3383/4480 (75.5%) | 1848 (41.3%) | 10/12 | 0 / 0 |
-| Flash XIP（16 B 页写） | 4104/4480 (91.6%) | 2153 (48.1%) | 10/12 | 0 / 0 |
-| **合并版** | **4220/4480 (94.2%)** | **2271 (50.7%)** | **10/12** | **0 / 0**，最小时钟周期 21.199 ns |
-
-合并版另有布局硬约束：**1105/1120 mslice，仅余 15 个（约 1.3%）**；LUT 余 260，BRAM9K 余 2。模块成本表（CPU 3049 LE / 2804 LUT，Flash 写控制器 444/416，UART 316/271，CLINT 284/235，XIP 读桥 175/166，PLIC 56/56）见 [UNIFIED](stage3/UNIFIED.md)。**加任何模块都必须重跑综合、布局、布线和时序；软件测试通过不等于硬件放得下。**
-
-## 6. 工程资产
-
-| 类别 | 规模 | 复跑方式 |
+| 地址区间 | 用途 | Arty A7 状态 |
 |---|---|---|
-| RTL | `rtl/stage3` + `rtl/common` 约 1757 行；5 个顶层变体；CPU 由 Scala 配置生成（不入库，见 `rtl/cpu/README.md`） | `script/build_*_td.ps1` |
-| 固件 | BootROM、Stage 3 应用 + syscalls、RTOS 启动/移植、Flash BootROM/写驱动/XIP 应用，约 600 行自研 C/汇编 + 链接脚本 | `script/build_*_firmware.ps1` |
-| RTL testbench | 19 个（UART 协议边界、存储器 bank、RTOS、Flash 读/写、JTAG、合并 XIP） | `script/run_*_sim.ps1` |
-| 主机测试 | 19 个测试文件，**137 项**（2026-11-20 复跑：OK，21 项跳过＝本机未装 OpenOCD） | `python script/run_tests.py` |
-| 脚本 | 103 个 PowerShell/Tcl/Python：构建、TD 流程、仿真、UART 上传、OpenOCD 烧录与只读备份、验收报告生成 | — |
-| 文档 | 2193 行中文文档 + 16 张带注释仿真波形 | `docs/report.md` |
+| `0x20000000..0x20001fff` | 8 KiB BootROM（只读，位流初始化） | **已实现（L3）** |
+| `0x80000000..0x8000efff` | 60 KiB 应用/数据/BSS/堆（UART BIN 上限 61,440 B） | **已实现（L3）** |
+| `0x8000f000..0x8000ffff` | 顶部 4 KiB 栈（初始 SP = `0x80010000`） | **已实现（L3）** |
+| `0x40001000` | UART 寄存器 + RX/TX FIFO | **已实现（L3）** |
+| `0x02000000` / `0x0c000000` / `0x40002000` | CLINT / PLIC / 测试事件寄存器（RTOS） | 待移植（W2） |
+| `0x30000000..0x30ffffff` | 板载 16 MiB QSPI Flash XIP 映射窗（24 位地址） | 待移植（W4） |
+| `0x40003000` / `0x40004000` | Flash 读计数 / 写控制器（硬件写保护边界按 Artix-7 位流重定） | 待移植（W4） |
+| 待定（如 `0x40005000`） | Arty 板载外设（GPIO LED/BTN/SW、WDT 等） | 规划中（W6） |
 
-## 7. 证据索引（本地 `build/`，不入库）
+> **Flash 分区红线**：Artix-7 35T 未压缩配置位流约 2.19 MiB（`~0x217xxx`），**严禁沿用旧安路版的 `0x50000` 作为 MCU 用户区起点**。必须先实板读取板载 QSPI Flash JEDEC ID（确认容量与 4 KiB / 64 KiB 擦除扇区几何）后再定稿配置预留区（如 `0x000000..0x3FFFFF`，4 MiB）与双槽用户区起点（如 `0x400000` 起）。
+
+## 4. Arty A7-35T 能力线状态
+
+| # | 能力线 | 状态 | 当前实测结果 | 记录位置 |
+|---|---|---|---|---|
+| 1 | Stage 3 UART 裸机加载 | **实板·易失** | 100/25 MHz 零时序违例、`CFGBVS-1`/`REQP-1839/1840` 清零、板载 `LD4..LD7` 状态灯在线；板载 JTAG 配置 SRAM（`DONE=1`）；COM5 实板拒绝六类非法帧并恢复，42,456 B `app_a/b.bin`（newlib `printf`、`FLOAT=3.25`、`STAGE3 PASS`）、61,440 B 满载 BIN 及物理 `BTN0` 换载 A→B 均通过。 | [ARTY_A7_UART.md](stage3/ARTY_A7_UART.md) |
+| 2 | FreeRTOS V11.1.0（CLINT + PLIC） | 未开始 | RTL 共享层无安路原语，待接 Vivado 工程与 `VexRiscvRtos` 上板验收。 | 见第 9 节 W2 |
+| 3 | CPU JTAG / OpenOCD / GDB | 未开始 | 待定 Pmod 外接 FT2232H 或 Artix-7 `BSCANE2` 单线隧道方案并实板验收。 | 见第 9 节 W3 |
+| 4 | 板载 QSPI Flash XIP + 写控制器 | 未开始 | 需以 `STARTUPE2` 替换 `EF2_PHY_INTFLASH`，并将读桥与写控制器扩为 24 位地址及可参数化写保护边界。 | 见第 9 节 W4 |
+| 5 | Arty 合并版 + 双槽断电安全更新 | 未开始 | 在宽裕资源下合并 RTOS + XIP + JTAG，直接按 [FLASH_UPDATE_DESIGN.md](stage3/FLASH_UPDATE_DESIGN.md) 落地双槽断电恢复与冷启动验证。 | 见第 9 节 W5 |
+| 6 | Artix-7 架构升级（提频 / 前递 / 外设） | 未开始 | 解除 15 mslice 限制：恢复寄存器前递、`mcycle`、多硬件断点，提频至 50/100 MHz，按需加 GPIO/WDT/更大缓存或 RAM。 | 见第 9 节 W6 |
+
+## 5. 资源与时序快照（Vivado 2024.2，`xc7a35ticsg324-1L`）
+
+Post-route（布局布线后）口径：
+
+| 变体 | Slice LUT | Slice REG | BRAM Tile | Slice | 25 MHz 时序 | DRC 备注 |
+|---|---:|---:|---:|---:|---|---|
+| **Stage 3 UART 裸机（含 LED 状态灯）** | **1,800 / 20,800 (8.65%)** | **1,281 / 41,600 (3.08%)** | **20.5 / 50 (41.0%)**<br>（19 RAMB36 + 3 RAMB18） | 579 / 8,150 (7.10%) | 25 MHz: setup **+28.885 ns** / hold **+0.059 ns**<br>100 MHz: setup **+6.532 ns** / hold **+0.122 ns**<br>0 违例 | `CFGBVS-1`、`REQP-1839/1840` 已清零；仅余 8 条普通 LUT 物理打包提示（`PDRC-132/136/138/144/146`），`write_bitstream` 0 Errors/Warnings |
+| FreeRTOS / JTAG / Unified | — | — | — | — | 待构建 | — |
+
+当前逻辑与寄存器余量均超过 **91%**，BRAM 余 **29.5 Tile**，不再存在安路平台的面积挤压瓶颈。
+
+## 6. 工程资产（2026-11-25 实测盘点）
+
+| 类别 | 规模 | 复跑入口 |
+|---|---|---|
+| RTL | `rtl/stage3` + `rtl/common` + `rtl/arty_a7` 共 **1,815 行**；CPU 由 Scala 生成（见 [rtl/cpu/README.md](../rtl/cpu/README.md)） | `script/build_arty_a7_uart.ps1` |
+| 固件 | Stage 3 / RTOS / Flash / 公共启动共 **802 行** C/汇编/链接脚本 | `script/build_*_firmware.ps1` |
+| RTL testbench | **17 个** Verilog testbench（`tb/stage1..stage3` + `tb/arty_a7/tb_arty_a7_led.v`） | `script/build_arty_a7_uart.ps1 -Simulate` 等 |
+| 主机测试 | **21 个**测试文件，共 **169 项，148 项通过、21 项跳过** | `python3 -B script/run_tests.py` |
+| 脚本 | **118 个** `.ps1`/`.py`/`.tcl` 脚本 | `script/` |
+| 文档与波形 | **2,794 行**中文文档 + **16 张**带注释仿真波形 | `docs/` |
+
+## 7. 证据索引（Arty A7-35T，本地 `build/arty_a7_uart/`，不入库）
 
 | 结论 | 主要证据 | 类型 |
 |---|---|---|
-| 裸机 UART 下载与 newlib 输出 | `build/stage3/app_b_hardware.log`、`build/stage3/artifact_verification.json` | 实板 + 产物一致性 |
-| FreeRTOS 实板通过 | `build/rtos/hardware_validation.json`（`status=passed`）、`build/rtos/simulation.log` | 实板 + 仿真 |
-| 独立 JTAG 完整验收 | `build/debug/openocd_validation.log` | 实板·易失 |
-| Flash 整片备份与 XIP V2 更新 | `build/flash/backups/`、`build/flash/xip_v2_program_20261022.log` | 实板·持久 |
-| 16 B 页编程测速 | `build/flash/page16_bench_byte_20261022.log`、`..._page_20261022.log` | 实板·易失 |
-| 合并版单次冷启动 | `build/unified/hardware/rtos_uart_20261023-172828.json`（`status=passed`） | 实板·持久 |
-| 合并版三次冷启动 | `build/unified/hardware/rtos_uart_20261023-232815.json`（`mode=hardware_uart_cold_boot_cycles`，三次均 `passed`） | 实板·持久 |
-| 合并版十分钟连跑 | `build/unified/hardware/rtos_uart_20261023-233901.json`（587 条心跳、599.8 s、最大间隔 2.935 s） | 实板·持久 |
-| 合并版完整调试回归 | `build/unified/hardware/full_debug_20261023-225505-353747/report.json`（`full_suite_passed=true`） | 实板·易失（覆盖 RAM） |
-| 合并版只读 GDB 定位 | `build/unified/hardware/gdb_20261023-133520/report.json`（`cpu_resume_confirmed_by_uart=true`） | 实板·只读 |
-| 合并版全镜像 CRC 仿真 | `build/unified/modelsim/full_crc_system.log`（约 391 s） | 仿真 |
-| 持久化写入前后整片比对 | `build/unified/backups/td_preconfig_*.bin`、`td_postconfig_*.bin`（各两次双读） | 持久化审计 |
+| L0 主机回归 | `python3 -B script/run_tests.py`（2026-11-25：148 passed, 21 skipped） | 主机测试（L0） |
+| L1/L2 离线构建与布线报告 | `build/arty_a7_uart/sim/`（`tb_arty_a7_led` + `tb_stage3_memory` + smoke 通过）、`routed_utilization.rpt`、`routed_timing.rpt`、`route_status.rpt`、`routed_drc.rpt`、`arty_a7_stage3_uart.bit`（SHA256 `015c6e1c...`） | 仿真 + Vivado 实现（L1/L2） |
+| L3 首次 JTAG 配置 SRAM | `build/arty_a7_uart/hardware_20261125_115929/vivado.log`（`xc7a35t_0`、`DONE_AFTER 1`、`SRAM_PROGRAM_OK`） | 实板·易失（L3） |
+| L3 SRAM 配置 + UART 短 BIN 执行 | `build/arty_a7_uart/hardware_20261125_120147/vivado.log`、`uart_app_a.log`（144/144 B、`APP A: UART loaded C!`）、`check_uart.ps1` | 实板·易失（L3） |
+| L3 六类非法帧恢复 | `build/arty_a7_uart/hardware_20261125_1705/uart_w0.log`（六类非法帧均收到 `E` 并重回 BootROM 横幅） | 实板·易失（L3） |
+| L3 42 KiB newlib + 60 KiB 满载 | `build/arty_a7_uart/hardware_20261125_1710/uart_app_a.log` / `uart_app_b.log` / `uart_max_image.log`（42,456 B A/B 均 `STAGE3 PASS`；61,440 B 满载 `APP A: UART loaded C!`） | 实板·易失（L3） |
+| L3 正式上传器复测应用 A | `build/arty_a7_uart/hardware_20261125_1718_btn0/app_a.log`、同目录 `vivado.log` | 实板·易失（L3） |
+| L3 LED 状态灯位流 + 物理 BTN0 换载 A→B | `build/arty_a7_uart/hardware_20261125_2013_led_btn0/program_sram.log`、`app_a.log`（42,456 B `APP 1` `STAGE3 PASS`）、`app_b_retry.log`（不重配 SRAM 仅按 BTN0 换载 42,456 B `APP 2` `STAGE3 PASS`，`EXIT_CODE=0`） | 实板·易失（L3） |
 
-失败与边界记录（保留原样，不得事后改写为通过）：
+失败与边界记录（保留原样，不得改写）：
 
-- `build/unified/hardware/rtos_uart_20261023-230248.json`：`--cycles 3` 首次失败，第 3 次未捕获启动标志。
-- `build/unified/hardware/rtos_uart_20261023-231603.log`：0 字节，当时无法区分供电、连线还是运行故障。
-- `build/flash/poweron_uart_20261022-014648.log`：300 s 上电窗口未收到字符而超时。
+- `build/arty_a7_uart/hardware_20261124_193832/`、`hardware_20261124_195717/`：首次只读探测无 COM/JTAG，Windows 报 USB Code 43（设备描述符请求失败）。
+- `build/arty_a7_uart/hardware_20261124_200214/`、`hardware_20261124_201315/`、`hardware_20261124_201427/`、`hardware_20261124_214626/`：FTDI `210319B0C531` 多次在 Kernel-PnP 中出现总线移除，无论 COM5 打开与否均发生，导致串口仅收 `0x00` 或 Vivado 无法打开目标；根因未定位。
+- `build/arty_a7_uart/hardware_20261125_115849/vivado.log`：脚本按父设备序列号 `210319B0C531` 精确匹配，漏掉 Vivado 目标末尾后缀 `A`（`210319B0C531A`）导致等待超时；修正后于 `115929` 与 `120147` 两次通过。
+- `build/arty_a7_uart/hardware_20261125_2013_led_btn0/app_b.log` / `app_b.err.log`：首次 `BTN0` 换载至 `15,360/42,456 B` 时中途连续收到 3 次 `BOOT UART 64K\r\n` 复位横幅而中止（`EXIT_CODE=1`）；随后不重配 SRAM 单按 `BTN0` 在同目录 `app_b_retry.log` 一次完整通过。
 
-## 8. 未完成与不可宣称
+## 8. 当前缺口、不可宣称与操作护栏
 
-**A. 必须先解决（影响结论可信度）**
+**A. 不可宣称清单（当前 Arty A7-35T 边界）**
+1. Arty A7-35T 当前仅完成 Stage 3 UART 裸机（含 LED 状态灯、六类非法帧、42,456 B newlib A/B、61,440 B 满载及物理 `BTN0` 换载 A→B）的 **L3 易失** 验收；断电后 SRAM 位流清空，尚未实现持久启动。
+2. FreeRTOS、CPU JTAG/GDB、QSPI Flash XIP/持久化启动、双槽更新在 Arty A7-35T 上均**尚未移植**（安路历史证据不可移植）。
+3. 2026-11-24 的 FTDI USB 间歇掉线及 2026-11-25 17:59 主机电源切换导致重枚举的长期稳定性仍待 W1 排查验证，单轮通过不代表长期 USB 稳定。
+4. Vivado 详细 DRC 中 `CFGBVS-1` 与 `REQP-1839/1840` RAMB 告警在 W0 已清零；仅存 8 条普通 LUT 引脚物理打包提示。
 
-1. **Flash 更新非断电原子**：单槽原地擦写，中途断电只能靠 BootROM 的 CRC 失败回退 UART，**不等于自动回滚**。双槽/提交机制未实现；[设计稿](stage3/FLASH_UPDATE_DESIGN.md)已完成，等评审与容量定稿。
-2. **板载 Type-C/USB 间歇失联根因未定位**：曾出现 AL-Link 不枚举、TD `PRG-9505`、COM3 零字节；重插后恢复。目前只有"有限时长通过"。
-3. **完全脱离调试线的条件仍靠操作者确认**：AL-Link Mini 板载，主机设备列表无法证明它未接板；冷启动证据依赖用户对物理接线的确认。
+**B. 操作护栏**
+5. Vivado JTAG 匹配 Digilent 目标时须带通道后缀（如 `*/Digilent/210319B0C531A`）或打印实际目标列表后再选择。
+6. 任何板载 QSPI Flash 擦写前，须：确认 JEDEC ID 与位流边界 → 获取用户明确授权 → 整片只读备份 → 写后读回校验；绝不把 `.partial` 计为有效备份。
+7. 尚未实现并验收板载 QSPI Flash 写保护边界（W4）前，**只允许易失性 SRAM 下载**，不写入板载 QSPI Flash。
 
-**B. 能力缺口（已明确未做，不要按"已实现"引用）**
+## 9. 彻底迁移至 Arty A7-35T + Vivado 的工作列表
 
-4. 最大 60 KiB BIN 未验收：`boundary` 整机慢测跑约 45 min 未结束被主动停止。
-5. Stage 3 "仅按 SW2 换载"未单独实测（历次都靠重新配置位流复位）。
-6. 合并版调试未覆盖旧变体的全部项（已在合并版补测全 64 KiB RAM 回归，但旧变体的私有链路/历史问题不重开）。
-7. 无 GPIO、WDT、DMA、数据侧缓存、FPU、MMU；未做 ISA 一致性认证；`newlib printf` 未宣称多任务重入。
-8. 可靠性只到"三次冷启动 + 十分钟连跑"，不构成长期稳定性或实时延迟认证（FreeRTOS 是 V11.1.0 内核，不是 Linux）。
+按依赖关系由近及远分 7 个里程碑推进（W0 → W6）：
 
-**C. 操作坑（已有对策，勿重犯）**
-
-9. GDB 只 `detach` 会让 CPU 停在暂停态 → 必须先 `monitor resume` 再 `detach`，并核对 COM3 心跳；已固化为 `script/validate_unified_gdb_hardware.py`。
-10. `persist_bit=0` 位流下 TD 原生 `read_flash` 会读到全 `FF` → 每次原生读回前先临时配置普通调试位流到 SRAM。
-11. Flash 持久擦写必须：用户单独授权 → 整片双读备份 → 计划校验 → 写后逐扇区/整片比对；`.partial` 文件不得当作有效备份。
-12. 实板验收前先探测 CLINT/PLIC 地址区分合并位流与旧位流，避免把位流未保持误判成应用 bug。
-
-## 9. 建议下一步（按"先解实测问题，再加功能"）
-
-1. 定位 Type-C/USB 间歇失联：固定线材与接口、记录供电电压、长时间枚举与心跳日志对照；能复现再谈修复。
-2. 在物理确认两种下载器都不连板的前提下，做多次冷启动重复性试验（≥10 次），把"三次通过"升级为统计意义上的结论。
-3. 按 [双槽更新设计](stage3/FLASH_UPDATE_DESIGN.md) 落地 M2.1（BootROM 双槽 + 记录 + 受控写入口），这是当前唯一"会丢系统"的结构性风险的对策。
-4. 补一次完整的 60 KiB 上限 BIN 验收（可用分段进度 + 放宽超时，或降低仿真加速比例），把边界从"协议层通过"推进到"整机通过"。
-5. 资源已到 1105/1120 mslice：任何新功能先做模块成本评估和 spike 综合，再谈集成。
+- **W0｜基础设施去 TD 化与 Arty UART 基线收口**（**已全部完成，2026-11-25 20:30**）
+  - ~~拆分 `prepare_arty_a7_uart.py` 对 `prepare_td_project.py` 的依赖~~（已抽出 `script/prepare_uart_rtl.py`）。
+  - ~~补齐 `CFGBVS`/`CONFIG_VOLTAGE` 并消除 `REQP-1839/1840` RAMB 异步复位 DRC 警告~~（W0 Vivado 重建验证清零）。
+  - ~~Arty A7 实板补测 42,456 B `app_a.bin` / `app_b.bin`（newlib `printf`）、六类非法帧恢复、61,440 B 满载边界及不重配 FPGA 仅按物理 `BTN0` 从 A 换载 B~~（2026-11-25 17:05–20:30 全部通过；并新增 `LD4..LD7` 板载状态指示灯）。
+  - ~~将可复用的 Vivado SRAM 下载脚本收编入 `script/`~~（新增 `program_arty_a7_sram.tcl` / `.ps1`，匹配通道后缀、校验 `DONE=1`）。
+- **W1｜USB/FTDI 链路稳定性排查（可并行）**
+  - 固定主板后置 USB 口与线材，记录 Kernel-PnP 事件、连续 10 次 SRAM 下载 + 串口上传稳定性及长时间串口心跳观察，隔离 2026-11-24 掉线诱因。
+- **W2｜移植 FreeRTOS V11.1.0（CLINT + PLIC + UART IRQ）**
+  - 复用 `rtl/stage3/stage3_rtos_top.v`、`rtos_clint.v`、`rtos_plic.v`、`rtos_event.v` 与 `rtl/arty_a7/` 的时钟/BRAM，生成 `VexRiscvRtos.v`，编写 `script/vivado/arty_a7_rtos.tcl` 与构建脚本。
+  - 完成 L0/L1 仿真、L2 Vivado 时序与 L3 实板验收（1000 Hz tick、抢占、队列、ISR 通知、真实 UART IRQ、持续心跳）。
+- **W3｜移植 CPU JTAG / OpenOCD / GDB 调试**
+  - 选型并落地调试链路：优先评估 Artix-7 `BSCANE2` 隧道（`EmbeddedRiscvJtag(withTunneling = true)`，复用单根板载 USB 线）或 Pmod JA 外接 FT2232H（直接兼容现有 OpenOCD 配置）。
+  - 在 Vivado 上打通 `stage3_debug_top` 的 L1/L2/L3 验收：TAP 识别、64 KiB RAM 逐字节读写、软/硬件断点、单步、GDB 源码级调试与恢复运行。
+- **W4｜移植板载 16 MiB QSPI Flash XIP + 写控制器**
+  - **硬件探测先行**：用 Vivado 或只读探针读出板载 QSPI Flash JEDEC ID、擦除扇区大小（4 KiB / 64 KiB）与 `xc7a35t` 实际位流字节数，定稿分区图（建议配置区 `0x000000..0x3FFFFF` 4 MiB，用户区 `0x400000..0xFFFFFF` 12 MiB）。
+  - 编写 `rtl/arty_a7/arty_a7_qspi_io.v`（实例化 `STARTUPE2` 接管 `CCLK`，映射 `L13/K17/K18/L14/M14` 物理引脚）。
+  - 参数化重构 `stage3_flash_read.v`（17 位字地址 → 22 位字地址 / 24 位字节地址）与 `stage3_flash_writer.v`（19 位 → 24 位地址、可配置硬件写保护下界 `USER_START_ADDR`、按芯片特性适配扇区擦除命令）。
+  - 参数化固件（`fw/flash/`、`fw/rtos/app_xip.ld`）与打包脚本，先在可写 SPI 仿真模型通过 L1，再做只读探测与带整片备份的 L4 持久化验收（包括 Vivado 生成 `.mcs`/`.bin` 烧录配置 Flash 与冷启动）。
+- **W5｜构建 Arty 合并版并落地双槽断电安全更新**
+  - 集成 FreeRTOS + QSPI XIP + 写控制器 + CPU JTAG 为单一 `arty_a7_unified` 位流（替代旧安路合并版主线）。
+  - 直接按 [FLASH_UPDATE_DESIGN.md](stage3/FLASH_UPDATE_DESIGN.md) 落地 M2.1（双槽 BootROM + 记录扇区 M0/M1 + 宿主规划/受控写入脚本 + 断电窗口仿真）与 M2.2（RAM 常驻串口更新器），完成冷启动重复性、长跑心跳和断电恢复实板验收。
+- **W6｜Artix-7 架构与外设升级（解除旧芯片限制）**
+  - 新建 `GenArtyCpu.scala`：开启寄存器前递旁路、恢复 `mcycle` CSR、扩展至 2–4 个硬件断点槽、视收益扩大 I-cache / 加入 D-cache。
+  - 将系统时钟由 25 MHz 提升至 50 MHz 或 100 MHz（同步参数化 UART 分频与 CLINT tick），评估是否不再需要 `.ramtext` 搬运。
+  - 按需扩展 Arty 板载外设（4×LED、4×RGB LED、4×BTN、4×SW 的 GPIO 控制器、WDT 看门狗、更大片内 RAM 或 SPI/I2C/DDR3L），并更新 [README.md](../README.md) 与 [docs/report.md](report.md) 形成全新的 Vivado/Artix-7 主线文档体系。
 
 ## 10. 变更记录
 
 | 日期 | 变更 |
 |---|---|
-| 2026-11-20 | 建立本文件；复核仓库状态（13 提交、与远端一致）、复跑主机测试 137 项通过；补录证据索引与未完成清单 |
+| 2026-11-25 | 新增 Arty A7 板载 LED 状态指示封装（`LD4..LD7`）并完成物理 `BTN0` 不重配 FPGA 换载 A→B 实板验收（`hardware_20261125_2013_led_btn0/`），W0 基线全部闭环 |
+| 2026-11-25 | 删除全部旧安路快照数据，全面重写为 Arty A7-35T + Vivado 2024.2 主线快照；同步仓库提交数（16）、163 项主机测试、Vivado 布局布线数据、2026-11-24/25 实板证据与完整迁移工作列表（W0–W6） |

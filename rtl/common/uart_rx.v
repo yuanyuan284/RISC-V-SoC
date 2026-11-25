@@ -18,7 +18,7 @@ module uart_rx (
     parameter DATA_WIDTH = 16;
 
     // Delay latches for metastability
-    reg [2:0] r_uart_rx;
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg [2:0] r_uart_rx;
     wire uart_rx = r_uart_rx[2];
     always @(posedge i_clk) begin
         r_uart_rx <= {r_uart_rx[1], r_uart_rx[0], i_uart_rx};

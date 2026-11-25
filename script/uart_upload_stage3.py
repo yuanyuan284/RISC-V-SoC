@@ -34,6 +34,8 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--boot-timeout", type=float, default=60)
     parser.add_argument("--expect-text", default="STAGE3 PASS")
+    parser.add_argument("--chunk-size", type=int, default=1,
+                        help="payload bytes per ACK batch (1..64; 64 avoids FTDI 16ms/byte latency)")
     args = parser.parse_args()
     try:
         frame = packet(image_bytes(args.image))
@@ -46,9 +48,10 @@ def main():
         port.open()
         with port:
             port.reset_input_buffer()
-            print("Listening for BOOT UART 64K; press and release FPGA SW2.", flush=True)
+            print("Listening for BOOT UART 64K; press and release FPGA reset (BTN0 on Arty A7).", flush=True)
             transfer(port, frame, args.expect_text.encode("ascii"), banner=BANNER,
-                     progress=lambda done, total: print(f"Uploaded {done}/{total} bytes", flush=True))
+                     progress=lambda done, total: print(f"Uploaded {done}/{total} bytes", flush=True),
+                     chunk_size=args.chunk_size)
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         parser.exit(1, f"Upload failed: {exc}\n")
     print("BootROM accepted CRC and application output was verified." if args.expect_text

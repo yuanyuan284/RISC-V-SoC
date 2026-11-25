@@ -141,8 +141,12 @@ module tb_stage3_uart;
             $readmemh("max_image.frame.hex", frame, 0, 61455);
             send_header; send_payload(61456); expect_byte("G");
             expect_text("APP A: UART loaded C!\015\012");
+`ifdef STAGE3_INFERRED_RAM
+            if (dut.ram.words[14'h3bff] !== 32'h45474445)
+`else
             if (dut.ram.ram8b.lo.memory[1023] !== 16'h4445 ||
                 dut.ram.ram8b.hi.memory[1023] !== 16'h4547)
+`endif
                 $fatal(1, "Last image word at 0x8000effc was not written");
             $display("PASS: maximum 60 KiB UART image and last RAM word");
             board_reset;
@@ -167,6 +171,7 @@ module tb_stage3_uart;
                     ; $readmemh("app_b.frame.hex", frame, 0, length - 1);
                 end
                 send_header; send_payload(length); expect_byte("G");
+                expect_text("HELLO,YUAN!\015\012");
                 if (test_id == 1) expect_text("APP 1: id=1 signed=-42 hex=001234ab str=form %\015\012");
                 else expect_text("APP 2: id=2 signed=-42 hex=001234ab str=form %\015\012");
                 expect_text("RAM=65536 ROM=8192 data=1234 bss=0 errors=0\015\012");
