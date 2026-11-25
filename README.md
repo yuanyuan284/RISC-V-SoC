@@ -6,7 +6,7 @@
 
 当前主线是 **Stage 3**。2026-10-13 实板已验证两份 42424 字节应用的下载、CRC32、RAM 执行和 newlib `printf/snprintf`，包括 `FLOAT=3.25`、`errors=0`、`STAGE3 PASS`。完整记录见 [实板验收](docs/stage3/HARDWARE_VALIDATION.md)。Stage 1/2 保留为历史实验，不能把它们的小容量参数当成当前系统参数。
 
-**Arty A7‑35T 移植基线**复用 Stage 3 UART 加载器，可用 Vivado 构建 25 MHz 位流。已实板验证 JTAG 下载至 SRAM、UART 上传 144 字节应用、CRC 校验和 RAM 执行。板卡约束、构建命令和验收记录见 [Arty A7‑35T](docs/stage3/ARTY_A7_UART.md)。
+**当前开发平台为 Arty A7‑35T 和 Vivado 2024.2。** Stage 3 UART 实板已覆盖板载 JTAG 配置 SRAM、61,440 字节上限镜像和 BTN0 换载。串口应用经 CRC32 校验后在 RAM 中运行。[Arty UART 验收](docs/stage3/ARTY_A7_UART.md) · [Arty FreeRTOS](docs/stage3/ARTY_A7_FREERTOS.md) · [迁移进度](docs/PROGRESS.md)
 
 **FreeRTOS V11.1.0 已于 2026-10-15 在真实 FPGA 上运行。** 新 `stage3_rtos_top` 加入 CLINT 定时器/软件中断和精简 PLIC，1000 Hz tick 驱动抢占式任务调度；寄存器保存、嵌套临界区、队列、ISR 通知和真实 UART 中断均通过，三次后续心跳持续增长。TD 25 MHz 时序 0 setup/hold。通过原 BootROM + UART 下载 15544B BIN，不需要独立 JTAG 调试器。原理、构建和实板证据见 [FreeRTOS](docs/stage3/FREERTOS.md)。
 

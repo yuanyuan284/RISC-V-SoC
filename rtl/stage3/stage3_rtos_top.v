@@ -1,20 +1,24 @@
 module stage3_rtos_top(input wire clk_ref, i_rst, rx, output wire tx);
-    reg [2:0] reset_sync = 0;
     reg [15:0] count = 1;
+    wire pll_reset = !count[15];
     wire clk, locked;
     always @(posedge clk_ref) begin
-        reset_sync <= {reset_sync[1:0], i_rst};
-        if (reset_sync[2]) count <= 1;
-        else if (!count[15]) count <= count << 1;
+        if (!count[15]) count <= count << 1;
     end
-    sys_pll pll(.refclk(clk_ref), .reset(!count[15]), .stdby(1'b0),
+    sys_pll pll(.refclk(clk_ref), .reset(pll_reset), .stdby(1'b0),
         .extlock(locked), .clk0_out(), .clk1_out(clk));
-    reg [1:0] reset_pipe = 3;
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg [1:0] locked_pipe = 2'b00;
     always @(posedge clk or negedge locked) begin
-        if (!locked) reset_pipe <= 3;
-        else reset_pipe <= {reset_pipe[0], 1'b0};
+        if (!locked) locked_pipe <= 2'b00;
+        else locked_pipe <= {locked_pipe[0], 1'b1};
     end
-    stage3_rtos_soc soc(.clk(clk), .reset(reset_pipe[1]),
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg [2:0] reset_sync = 3'b000;
+    reg reset = 1'b1;
+    always @(posedge clk) begin
+        reset_sync <= {reset_sync[1:0], i_rst};
+        reset <= !locked_pipe[1] || reset_sync[2];
+    end
+    stage3_rtos_soc soc(.clk(clk), .reset(reset),
         .reset_vector(32'h20000000), .rx(rx), .tx(tx));
 endmodule
 

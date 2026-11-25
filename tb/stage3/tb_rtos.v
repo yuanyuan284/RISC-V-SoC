@@ -65,6 +65,9 @@ module tb_rtos;
     end
     initial begin
         #1; $readmemh("freertos.words", image);
+`ifdef STAGE3_INFERRED_RAM
+        for (i = 0; i < 16384; i = i + 1) dut.ram.words[i] = image[i];
+`else
         for (i = 0; i < 8192; i = i + 1) dut.ram.ram32.memory[i] = image[i];
         for (i = 0; i < 4096; i = i + 1) dut.ram.ram16.memory[i] = image[8192+i];
         for (i = 0; i < 2048; i = i + 1) begin
@@ -73,6 +76,7 @@ module tb_rtos;
             dut.ram.ram8b.lo.memory[i] = image[14336+i][15:0];
             dut.ram.ram8b.hi.memory[i] = image[14336+i][31:16];
         end
+`endif
         #999; reset = 0;
         wait(lines == 1); #3000000;
         // A real UART frame exercises peripheral -> PLIC -> ISR -> task.

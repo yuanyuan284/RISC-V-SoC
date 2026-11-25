@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from time import monotonic
 from datetime import datetime, timezone
 from uart_upload import transfer
 from uart_upload_stage3 import BANNER, packet
@@ -48,14 +49,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', required=True)
     parser.add_argument('--boot-timeout', type=float, default=90)
+    parser.add_argument('--binary', type=Path, default=ROOT / 'build/rtos/freertos.bin')
+    parser.add_argument('--bitstream', type=Path, default=ROOT / 'build/rtos/stage3_rtos.bit')
+    parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/rtos')
+    parser.add_argument('--chunk-size', type=int, default=1)
+    parser.add_argument('--alive-samples', type=int, default=3)
     args = parser.parse_args()
+    if args.alive_samples < 1:
+        parser.error('--alive-samples must be positive')
     import serial
-    build = ROOT / 'build/rtos'
-    binary = build / 'freertos.bin'
+    out_dir = args.output_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    binary = args.binary
+    bitstream = args.bitstream
     report = {'mode': 'hardware', 'status': 'running', 'port': args.port,
               'started_utc': datetime.now(timezone.utc).isoformat(),
+              'bin_path': str(binary),
               'bin_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-              'local_bit_sha256': hashlib.sha256((build / 'stage3_rtos.bit').read_bytes()).hexdigest(),
+              'local_bit_path': str(bitstream),
+              'local_bit_sha256': hashlib.sha256(bitstream.read_bytes()).hexdigest(),
               'local_bit_hash_is_not_device_attestation': True}
     capture = None
     try:
@@ -67,7 +79,8 @@ def main():
             capture = Capture(port)
             print('Listening for fresh RTOS BootROM banner', flush=True)
             transfer(capture, packet(binary.read_bytes()), b'FREERTOS PASS', banner=BANNER,
-                     progress=lambda done, total: print(f'Uploaded {done}/{total} bytes', flush=True))
+                     progress=lambda done, total: print(f'Uploaded {done}/{total} bytes', flush=True),
+                     chunk_size=args.chunk_size)
             capture.output.extend(port.read_until(b'\n'))
             report['counters'] = validate_output(bytes(capture.output))
             # Require evidence from the notified task, not merely a successful write.
@@ -79,7 +92,8 @@ def main():
                 raise RuntimeError(f'UART ISR/task evidence missing: {uart_line!r}')
             report['uart_interrupt_task_passed'] = True
             report['alive_samples'] = []
-            for _ in range(3):
+            heartbeat_start = monotonic()
+            for _ in range(args.alive_samples):
                 alive = port.read_until(b'\n')
                 capture.output.extend(alive)
                 match = re.fullmatch(rb'RTOS ALIVE tick=(\d+) queue=(\d+)\r\n', alive)
@@ -89,7 +103,8 @@ def main():
                 previous = report['alive_samples'][-1] if report['alive_samples'] else report['counters']
                 if tick <= previous['tick'] or queued <= previous['queue']:
                     raise RuntimeError('Scheduler tick/queue stopped progressing')
-                report['alive_samples'].append(dict(tick=tick, queue=queued))
+                report['alive_samples'].append(dict(tick=tick, queue=queued,
+                                                    elapsed_seconds=monotonic() - heartbeat_start))
                 print(alive.decode('ascii').strip(), flush=True)
             report['status'] = 'passed'
     except BaseException as error:
@@ -98,8 +113,8 @@ def main():
     finally:
         report['ended_utc'] = datetime.now(timezone.utc).isoformat()
         if capture:
-            (build / 'hardware_validation.log').write_bytes(bytes(capture.output))
-        (build / 'hardware_validation.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+            (out_dir / 'hardware_validation.log').write_bytes(bytes(capture.output))
+        (out_dir / 'hardware_validation.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2), flush=True)
 
 if __name__ == '__main__':
