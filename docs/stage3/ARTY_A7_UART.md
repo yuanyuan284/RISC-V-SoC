@@ -73,7 +73,15 @@ python -B .\script\verify_stage3_artifacts.py
      - 新增顶层封装 `rtl/arty_a7/arty_a7_stage3_uart_top.v`（`LD4` 心跳、`LD5` 复位、`LD6/LD7` UART TX/RX 脉冲展宽）、约束 `H5/J5/T9/T10` 与仿真 `tb/arty_a7/tb_arty_a7_led.v`。主机回归增至 **169 项（148 项通过、21 项跳过）**，Icarus Verilog 通过 `tb_arty_a7_led`、`tb_stage3_memory` 与生产波特率 `smoke`。
      - Vivado 2024.2 重编 `arty_a7_stage3_uart.bit`（SHA256 `015c6e1c...`）：全布通（2,932/2,932 网络，0 错误）；Slice LUT `1,800/20,800 (8.65%)`、Slice REG `1,281/41,600 (3.08%)`、BRAM `20.5/50 (41.00%)`、Slice `579/8,150 (7.10%)`；`clk_ref`（100 MHz）WNS `+6.532 ns` / WHS `+0.122 ns`、`clk25`（25 MHz）WNS `+28.885 ns` / WHS `+0.059 ns`，0 违例；`CFGBVS-1` 与 `REQP-1839/1840` 保持为 0（仅余 8 条 `PDRC-132/136/138/144/146` LUT 打包警告）。
      - `20:13:40` 经 `program_arty_a7_sram.ps1` 配置 SRAM（`DONE_AFTER 1`，`program_sram.log`）并自动上传 `app_a.bin`（42,456 B），验证 `APP 1`、`errors=0`、`FLOAT=3.25`、`STAGE3 PASS`（`app_a.log`）。
-     - 不重配 FPGA SRAM、仅按物理 `BTN0`（`D9`）从 A 换载 `app_b.bin`：首次尝试上传至 `15,360/42,456 B` 时因途中连续触发 3 次硬件复位横幅中止（保留于 `app_b.log` / `app_b.err.log`）；随后不重配 SRAM 再次单按 `BTN0`，`app_b.bin`（42,456 B）完整上传、CRC32 通过并输出 `HELLO,YUAN!`、`APP 2: id=2 signed=-42 hex=001234ab str=form %`、`RAM=65536 ROM=8192 data=1234 bss=0 errors=0`、`FLOAT=3.25`、`STAGE3 PASS`（`EXIT_CODE=0`，见 `app_b_retry.log`）。至此 W0 全部闭环。
+     - 不重配 FPGA SRAM、仅按物理 `BTN0`（`D9`）从 A 换载 `app_b.bin`：首次尝试上传至 `15,360/42,456 B` 时因途中连续收到 3 条 `BOOT UART 64K` 横幅中止，触发原因未确认（保留于 `app_b.log` / `app_b.err.log`）；随后不重配 SRAM 再次单按 `BTN0`，`app_b.bin`（42,456 B）完整上传、CRC32 通过并输出 `HELLO,YUAN!`、`APP 2: id=2 signed=-42 hex=001234ab str=form %`、`RAM=65536 ROM=8192 data=1234 bss=0 errors=0`、`FLOAT=3.25`、`STAGE3 PASS`（`EXIT_CODE=0`，见 `app_b_retry.log`）。至此 W0 全部闭环。
+
+## W1 USB 链路连续下载（2026-11-25）
+
+使用板载 FTDI `210319B0C531`、USB 位置 `Port_#0009.Hub_#0002` 和 COM5（115200 8N1）。运行 `./script/test_arty_a7_w1_stability.ps1 -Rounds 10`，每轮先监听串口，再配置 FPGA SRAM，交替上传 42,456 字节的应用 A 和 B。
+
+- 20:39:05 至 20:45:10 的十轮逐轮日志均有 `DONE_AFTER 1`、`SRAM_PROGRAM_OK`、完整上传、CRC 通过和对应的 `APP 1` 或 `APP 2`、`STAGE3 PASS`。测试前后 FTDI 与 COM5 的 USB 枚举时间和端口位置一致。原始逐轮日志、USB 快照和汇总位于 `build/arty_a7_uart/w1_stability_20261125_2039/`。
+- 首次汇总将十轮均报为失败，报错为 `UART upload exit=:`。Windows PowerShell 未取得 Python 进程退出码，逐轮串口错误输出均为空。脚本改为在进程退出前缓存句柄，20:47 的单轮复验由脚本判为 `PASS`。见 `build/arty_a7_uart/w1_stability_20261125_verify1/summary.log`。
+- 这些结果覆盖本次连接条件下的连续下载。历史 USB 掉线根因仍待定位。
 
 ## 后续移植范围
 
