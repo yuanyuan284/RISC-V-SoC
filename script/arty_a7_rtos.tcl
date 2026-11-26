@@ -3,6 +3,7 @@ set part xc7a35ticsg324-1L
 set top arty_a7_stage3_rtos_top
 
 read_verilog [list [lindex $argv 0] \
+    [file join $root rtl arty_a7 arty_a7_status_leds.v] \
     [file join $root rtl arty_a7 arty_a7_stage3_rtos_top.v] \
     [file join $root rtl stage3 stage3_rtos_top.v] \
     [file join $root rtl stage3 rtos_clint.v] \

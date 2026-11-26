@@ -4,9 +4,15 @@ module arty_a7_unified_top #(
     parameter FLASH_WRITE_ENABLE = 0
 )(
     input wire clk_ref, i_rst, rx,
+`ifdef ARTY_STATUS_LEDS
+    output wire [3:0] led,
+`endif
     output wire tx, qspi_cs,
     inout wire [3:0] qspi_dq
 );
+`ifdef ARTY_STATUS_LEDS
+    arty_a7_status_leds status_leds(.clk_ref(clk_ref), .i_rst(i_rst), .tx(tx), .rx(rx), .led(led));
+`endif
     reg [15:0] startup = 1;
     always @(posedge clk_ref) if (!startup[15]) startup <= startup << 1;
     wire clk, locked;

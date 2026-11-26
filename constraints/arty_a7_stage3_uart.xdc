@@ -14,5 +14,5 @@ create_clock -name clk_ref -period 10.000 [get_ports clk_ref]
 # BTN0 and RX enter synchronizers. The USB-UART bridge and status LEDs are asynchronous outputs.
 set_false_path -from [get_ports {i_rst rx}]
 set_false_path -to [get_ports {tx led[*]}]
-# UART TX activity monitor samples the 25 MHz TX output through a 2-FF synchronizer in clk_ref.
-set_false_path -to [get_pins {tx_sync_reg[0]/D}]
+# UART TX activity monitor samples the SoC TX output through a 2-FF synchronizer in clk_ref.
+set_false_path -to [get_pins -quiet {tx_sync_reg[0]/D status_leds/tx_sync_reg[0]/D}]

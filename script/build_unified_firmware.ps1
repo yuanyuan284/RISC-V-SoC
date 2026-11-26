@@ -1,5 +1,6 @@
 param([string]$Kernel,
-      [ValidateSet('legacy','arty-a','arty-b')][string]$Layout = 'legacy')
+      [ValidateSet('legacy','arty-a','arty-b')][string]$Layout = 'legacy',
+      [ValidateSet(25,50)][int]$ClockMHz = 25)
 . (Join-Path $PSScriptRoot 'common.ps1')
 if (!$Kernel) { $Kernel = Join-Path $root 'build/deps/FreeRTOS-Kernel-11.1.0' }
 if (!(Test-Path (Join-Path $Kernel 'tasks.c'))) { throw 'Run bootstrap_freertos.ps1 first' }
@@ -9,14 +10,17 @@ $entry = switch ($Layout) {
     'arty-b' { '0x30e10010' }
     default { '0x30050010' }
 }
+if ($Layout -eq 'legacy' -and $ClockMHz -ne 25) { throw 'Legacy hardware runs at 25 MHz' }
 $build = if ($Layout -eq 'legacy') { Join-Path $root 'build/unified' }
+         elseif ($ClockMHz -eq 50) { Join-Path $root "build/arty_a7_final/$Layout" }
          else { Join-Path $root "build/arty_a7_dual/$Layout" }
 $port = Join-Path $Kernel 'portable/GCC/RISC-V'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 $cc = Join-Path $ToolchainDefault 'riscv-none-elf-gcc.exe'
 $objcopy = Join-Path $ToolchainDefault 'riscv-none-elf-objcopy.exe'
 $size = Join-Path $ToolchainDefault 'riscv-none-elf-size.exe'
-$flags = @('-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sections',
+$clockHz = $ClockMHz * 1000000
+$flags = @("-DconfigCPU_CLOCK_HZ=${clockHz}UL", '-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sections',
     '-fdata-sections', '-msmall-data-limit=0', '-mno-relax', '-fno-pic',
     '-Wall', '-Wextra', '-Werror', '-I', $source,
     '-I', (Join-Path $Kernel 'include'), '-I', $port,

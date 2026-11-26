@@ -26,7 +26,7 @@ $syncCpu = Join-Path $output 'VexRiscv_arty_sync.v'
 Push-Location $output
 try {
     if ($Simulate) {
-        & $Iverilog -g2012 -s tb_arty_a7_led -o led.vvp (Join-Path $root 'rtl/arty_a7/arty_a7_stage3_uart_top.v') (Join-Path $root 'tb/arty_a7/tb_arty_a7_led.v')
+        & $Iverilog -g2012 -s tb_arty_a7_led -o led.vvp (Join-Path $root 'rtl/arty_a7/arty_a7_status_leds.v') (Join-Path $root 'rtl/arty_a7/arty_a7_stage3_uart_top.v') (Join-Path $root 'tb/arty_a7/tb_arty_a7_led.v')
         if ($LASTEXITCODE) { throw 'Arty A7 LED wrapper simulation compilation failed' }
         & $Vvp led.vvp
         if ($LASTEXITCODE) { throw 'Arty A7 LED wrapper simulation failed' }

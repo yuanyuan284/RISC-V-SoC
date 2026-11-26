@@ -17,7 +17,7 @@ module BSCANE2 #(parameter JTAG_CHAIN = 1)(
     assign TMS = 1;
 endmodule
 
-module tb_arty_dual_boot;
+module tb_arty_dual_boot #(parameter CLOCK_MHZ = 25);
     localparam integer BIT_NS = 8680;
     localparam [23:0] SLOT_A = 24'he00000, SLOT_B = 24'he10000;
     localparam [23:0] REC_A = 24'he20000, REC_B = 24'he30000;
@@ -34,12 +34,15 @@ module tb_arty_dual_boot;
     reg [7:0] received [0:255];
     integer count = 0;
 
-    always #20 clk = ~clk;
+    always #(500 / CLOCK_MHZ) clk = ~clk;
 
     stage3_unified_soc #(
         .FLASH_ADDRESS_BITS(24),
         .FLASH_READ_ENABLE(1),
-        .FLASH_WRITE_ENABLE(0)
+        .FLASH_WRITE_ENABLE(1),
+        .FLASH_USER_START(SLOT_A), .FLASH_USER_END(25'h0e40000),
+        .FLASH_ERASE_SHIFT(16), .FLASH_ERASE_OPCODE(8'hd8),
+        .FLASH_TIMEOUT(CLOCK_MHZ * 1000000)
     ) dut(
         .clk(clk), .power_reset(power_reset), .board_reset(board_reset),
         .rx(1'b1), .tx(tx),

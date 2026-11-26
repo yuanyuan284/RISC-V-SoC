@@ -123,6 +123,48 @@
      - `0x800000..0xA1FFFF`：`0xd7fd42b8`（一致）
 5. **故障记录保留**：首轮将 `arty_updater.elf` 链接在 `0x80000000` 从运行中的 XIP FreeRTOS 上由 GDB 装载时，因命中 FreeRTOS `.ramtext` 4 KiB I-cache 残留及未关中断而触发 `FREERTOS FAIL: exception line=4`；迁移至 `0x8000B000` 并在 GDB 装载前清零 `$mstatus`/`$mie` 后连续两轮接管零错误通过。
 
-## 8. 后续可选：方案 B（配置区持久化冷启动）
+## 8. 路线 1 · `arty_a7_final`（50 MHz 双槽合并位流）
 
-若需实现“断电上电无需 Vivado 即可完全自启 FreeRTOS XIP”，可由用户确认是否将定版位流（当前 25 MHz `arty_a7_dual`，或合并 50 MHz 性能核 + `LD4..LD7` 状态灯后的终版）经 Vivado `write_cfgmem` 写入配置区 `0x000000..0x21FFFF`（原厂数据已备份在 `flash.bin` 可随时恢复）。
+`final` 在 `arty-fast` 上同时启用双槽 BootROM、24 位 XIP、写窗口 `[0xE00000, 0xE40000)` 和 `BSCANE2 USER1`。`LD4..LD7` 分别显示板时钟心跳、BTN0 复位、TX 活动、RX 活动。心跳和活动延时沿用 100 MHz 板时钟。两槽 FreeRTOS 均以 `configCPU_CLOCK_HZ=50000000UL` 编译，BootROM、FreeRTOS 与 RAM 更新器的 115200 波特率分频寄存器值均为 433。
+
+```powershell
+.\script\build_arty_a7_unified.ps1 -Mode final
+.\script\build_unified_firmware.ps1 -Layout arty-a -ClockMHz 50
+.\script\build_unified_firmware.ps1 -Layout arty-b -ClockMHz 50
+.\script\build_arty_updater.ps1 -ClockMHz 50
+```
+
+输出在 `build/arty_a7_final/`。`arty_a7_unified.bit` 为 2,192,128 B，SHA-256 `f8774acc8664c0727d8beee1238242a63b33e49adb91004f5df660befd7dbd3b`。两槽镜像各 15,944 B，更新器 2,252 B。
+
+| 检查 | 本次结果 | 本地证据（相对输出目录） |
+|---|---|---|
+| L0 / L1 | 182 项主机测试中 161 通过、21 跳过。Icarus 运行 50 MHz CPU + 双槽 BootROM 的五种选槽/回退场景，另验证共享 LED 模块和 24 位 Flash 写保护、擦写与读回。 | `host.log`、`dual_sim.log`、`led_writer.log` |
+| 综合 / 布线 | 综合 3,219 LUT / 2,508 FF。布线后 3,069 LUT / 2,504 FF / 20.5 BRAM Tile。5,117 条可布线网络全部布通。 | `synth_utilization.rpt`、`routed_utilization.rpt`、`route_status.rpt` |
+| 时序 / DRC | 全局 WNS/WHS +6.100/+0.048 ns；50 MHz SoC 域 +8.496/+0.048 ns。DRC 有 16 条普通警告（3 条 `BUFC-1`，13 条 LUT 配对）。SPI 读桥每两个 SoC 周期输出一个 SCK 周期，读时钟为 25 MHz；XDC 未对外部 Flash 建模输入/输出延迟，上述裕量仅适用于 Vivado 已约束路径。 | `routed_timing.rpt`、`routed_drc.rpt`、`vivado.log` |
+
+在同一布线后 DCP 上单独分析 QSPI 路径（`qspi_paths.tcl`，报告使用零外部延时，未保存约束）。读桥 `spi_sck_reg` 至 `STARTUPE2/USRCCLKO` 为 3.285 ns，DQ1 引脚至读桥和写控制器的采样寄存器分别为 4.204 ns、5.124 ns。这些数值不包含 `STARTUPE2` 至 CCLK 焊盘、PCB 走线及 Flash 时钟至数据有效的延迟。报告见 `qspi_{cclk,input,output}_paths.rpt`。
+
+### 8.1 SRAM 实板验收（2026-11-26）
+
+Arty A7-35T Rev E，板载 USB、FTDI 通道 A `210319B0C531A`、通道 B `COM5`，运行串口 115200 8N1。`hardware/before_retry/flash.bin` 来自本次更新前的 16 MiB 整片双读，JEDEC `0120184d0180`，SHA-256 `2c8521440d9b22ff39fa1f30e143cb79d0606ca1ea118723f075768bf77c09cb`。逐字节比较确认用户区与方案 A 最终读回相同，其余区域与原始出厂备份相同。
+
+1. `program_arty_a7_sram.ps1 -Bitstream build/arty_a7_final/arty_a7_unified.bit -Serial 210319B0C531A` 配置 `xc7a35t`，`DONE_AFTER 1`。同位流运行 `validate_arty_a7_jtag.py perf` 和 `gdb`，测得 `mcycle` 从 `0x070e525d` 增至 `0x075dffcd`，同时装入两个硬件断点；GDB ELF 段比对、软硬件断点、指令/源码单步和恢复执行均通过。证据在 `hardware/debug/`。
+2. 主机按 `plan_arty_slot_update.py` 生成记录，`arty_flash_update.py load-jtag` 将 50 MHz 更新器加载到 `0x8000B000`。先写非活动槽 A 并读回整个 64 KiB 扇区，然后写 M0（代号 3）并读回。重新配置 SRAM，通过 `validate_arty_xip_boot.py` 收到 `SLOT A 0x30e00010`、`FREERTOS PASS`、`UART IRQ PASS count=1` 和 10 条心跳。随后按相同顺序写 B、M1（代号 4），重配后从 `SLOT B 0x30e10010` 自主启动，同样通过。两个槽的相邻心跳间隔均为 0.991–1.009 s。证据见 `hardware/` 下的 `plan_{A,B}.json`、`sector_*.bin` 和 `boot_{A,B}/xip_validation.json`。
+3. 切回独立只读探针，对写后全部 16,777,216 字节重新读回。以写前备份替换 A、B、M0 和 M1 四个已校验扇区构造期望值，整片逐字节一致。写后文件 `hardware/after_read/flash.bin` 的 SHA-256 为 `5919d2fb5177450d5ad1c7b441f3d2a90938d5e2e60db04a92404b62a417f173`。配置区和用户窗口以外的全部字节与写前相同。
+4. 写后整片核验结束，再次加载终版至 SRAM。Slot B 自主启动，UART IRQ 与 10 条心跳通过（`hardware/final_boot_B/`）。CPU 继续运行期间，经 JTAG `SAMPLE` 读取 812 位边界扫描链，按 Vivado `xc7a35tl_csg324.bsd` 的输入单元 183/180/363/360 解码 H5/J5/T9/T10。120 次采样中 LD4、LD6、LD7 分别有 63、66、61 次为高，其余为低；期间向 COM5 发送字节触发 RX/TX。BTN0 释放时 LD5 全部为低，按下时的行为仅在 RTL 仿真验证。采样结束后串口仍输出三条递增心跳。见 `hardware/led_sample/levels.json`、`after_sample.log` 和 `routed_io.rpt`。
+5. 25 MHz 基线复验应使用其配套的 25 MHz 槽固件。当前两槽均为 50 MHz 版本；回到方案 A 完成时的用户区内容，可从本次写前完整备份提取 `[0xE00000, 0xE40000)`。
+
+首次整片备份的探针头全零，见 `hardware/before/read1/metadata.bin`，该次未产生有效备份。先单独加载只读探针后，重新配置并完成两次独立读取。首次 SRAM 下载后立即启动 D2XX 返回 `FT_OpenEx: status 2`（`hardware/initial_sram/bridge_failure.log`）；等通道 A 可再次打开后重测通过。
+
+## 9. 方案 B：配置区持久化冷启动（2026-11-26 实板通过）
+
+经用户明确授权擦写配置区 `0x000000..0x21FFFF` 后，将 50 MHz 终版合并位流写入板载 S25FL128S 配置区并完成整机断电重上电自主冷启动验收，证据位于 `build/arty_a7_final/option_b/`：
+
+1. **生成 `SPIx4` 镜像与写前备份**：由 `arty_a7_unified_routed.dcp` 设置 `BITSTREAM.CONFIG.SPI_BUSWIDTH 4` 导出 `arty_a7_final_spix4.bit`（SHA-256 `e0ca9103ff789b61c4e87c1c59bbb7ba9ecf7ca85c69a9237b08a674c9afac0b`），经 `write_cfgmem -format MCS/BIN -size 16 -interface SPIx4` 生成 `arty_a7_final.mcs` 与 `arty_a7_final.bin`（2,192,012 字节，`0x000000..0x21728B`，SHA-256 `cf0064885c5aa69c89d27782ad61f3283c6315c9b7dffa64dae950459b75bfa8`）。`image_validation.log` 核验 `.mcs` 解码与 `.bin` 逐字节一致，64 KiB 对齐擦除范围为 `0x000000..0x21FFFF`（34 个扇区）。同时通过只读探针完成写前 16 MiB 整片双读备份 `prewrite_live/flash.bin`（SHA-256 `5919d2fb5177450d5ad1c7b441f3d2a90938d5e2e60db04a92404b62a417f173`），与 `hardware/after_read/flash.bin` 逐字节一致。
+2. **Vivado 配置区烧写与校验**：通过 `program_cfgmem.tcl`（`s25fl128sxxxxxx0-spi-x1_x2_x4`、`PROGRAM.ADDRESS_RANGE {use_file}`）执行擦除、编程与校验，61 秒全部通过（`program_cfgmem_console.log`）。
+3. **写后 16 MiB 整片读回比对**：重新加载只读探针完成 16 MiB 双读 `postwrite_live/flash.bin`（SHA-256 `7780c8e79c2f01c8af6b9cab9de55bcad40a4da0eabd877699e35cddc0edf9fd`）。`postwrite_verify.log` 逐字节确认：`0x000000..0x21728B` 与 `arty_a7_final.bin` 一致，`0x21728C..0x21FFFF` 全为 `0xFF`，`0x220000..0xFFFFFF`（含双槽用户区 `[0xE00000, 0xE40000)` 与出厂其余区段）与写前备份完全一致。
+4. **免 SRAM 下载自启与物理断电重上电验收**：
+   - 经 `boot_from_flash.tcl`（`boot_hw_device`）触发从 QSPI Flash 重配 FPGA（`DONE_AFTER 1`），`COM5` 自主输出 `BOOT FLASH` → `SLOT B 0x30e10010` → `FREERTOS PASS` → `UART IRQ PASS count=1` 及 5 条递增心跳（`jtag_boot_xip/xip_validation.json`）。
+   - 用户执行物理断电重上电（拔插 USB 供电，无 `vivado`/`hw_server`/`cs_server` 进程），`COM5` 在脱离 Vivado 状态下直接输出连续递增心跳 `RTOS ALIVE tick=36142..40150`（`cold_boot/cold_boot_alive.log`），确认 50 MHz 双槽合并系统已实现完整 L4 持久断电自启。
+
+（首轮在未先加载 `arty_a7_flash_probe.bit` 时直接启动 `read_arty_a7_flash.py` 返回全零探针头 `prewrite/`、`prewrite_retry/`，未产生有效备份；先加载只读探针后 `prewrite_live/` 与 `postwrite_live/` 均一次通过。）

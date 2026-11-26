@@ -1,6 +1,6 @@
 """Host driver for the RAM-resident Arty A7-35T UART Flash updater (M2.2).
 
-Write/erase operations are strictly confined to the authorized blank user
+Write/erase operations are strictly confined to the Arty dual-slot user
 window [0xE00000, 0xE40000) (double-guarded in both host script and RTL).
 """
 import argparse
