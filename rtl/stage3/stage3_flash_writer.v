@@ -1,5 +1,12 @@
 // Wishbone-mapped SPI flash programmer. Only the MCU partition is writable.
-module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
+module stage3_flash_writer #(
+    parameter [25:0] TIMEOUT_CYCLES = 26'd25000000,
+    parameter ADDRESS_BITS = 19,
+    parameter [23:0] USER_START = 24'h050000,
+    parameter [24:0] USER_END = 25'h1000000,
+    parameter integer ERASE_SHIFT = 12,
+    parameter [7:0] ERASE_OPCODE = 8'h20
+)(
     input wire clk, reset, cycle, strobe, write_enable,
     input wire [3:0] reg_address, select,
     input wire [31:0] write_data,
@@ -15,7 +22,11 @@ module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
     localparam WREN = 2'd0, CHECK_WEL = 2'd1,
                OPERATION = 2'd2, CHECK_WIP = 2'd3;
     reg [1:0] state = IDLE, phase = WREN;
-    reg [18:0] flash_address = 0;
+    reg [ADDRESS_BITS-1:0] flash_address = 0;
+    wire [23:0] spi_address = {{(24-ADDRESS_BITS){1'b0}}, flash_address};
+    wire user_address = spi_address >= USER_START && {1'b0, spi_address} < USER_END;
+    wire erase_allowed = flash_address[ERASE_SHIFT-1:0] == 0 && user_address &&
+        ({1'b0, spi_address} + (25'd1 << ERASE_SHIFT) <= USER_END);
     reg [7:0] program_data = 0, last_status = 0;
     reg [7:0] page_buffer [0:15];
     reg [4:0] page_count = 0, page_remaining = 0;
@@ -27,7 +38,7 @@ module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
     reg [15:0] rx_shift = 0;
     reg [5:0] remaining = 0;
     reg [1:0] gap_count = 0;
-    reg [24:0] timeout_count = 0;
+    reg [25:0] timeout_count = 0;
     assign busy = state != IDLE;
 
     always @(posedge clk) begin
@@ -60,10 +71,10 @@ module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
                 ack <= 1;
                 case (reg_address)
                     4'h0: if (write_enable) begin
-                        if (!busy && !page_mode && select == 4'hf && write_data[31:19] == 0)
-                            flash_address <= write_data[18:0];
+                        if (!busy && !page_mode && select == 4'hf && write_data[31:ADDRESS_BITS] == 0)
+                            flash_address <= write_data[ADDRESS_BITS-1:0];
                         else begin error <= 1; page_mode <= 0; end
-                    end else read_data <= {13'b0, flash_address};
+                    end else read_data <= {8'b0, spi_address};
                     4'h4: if (write_enable) begin
                         if (!busy && select == 4'hf && write_data[31:8] == 0 &&
                             (!page_mode || page_count < 5'd16)) begin
@@ -76,19 +87,20 @@ module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
                     end else read_data <= {24'b0, program_data};
                     4'h8: if (write_enable) begin
                         if (!busy && select == 4'hf && write_data == 32'd3 &&
-                            flash_address[18:16] >= 3'd5) begin
+                            user_address) begin
                             command <= 3'd3;
                             page_mode <= 1;
                             page_count <= 0;
                             done <= 0;
                             error <= 0;
                         end else if (!busy && select == 4'hf &&
-                            flash_address[18:16] >= 3'd5 &&
+                            user_address &&
                             ((!page_mode && write_data[31:2] == 0 &&
                               (write_data[1:0] == 2'd1 || write_data[1:0] == 2'd2) &&
-                              (write_data[1:0] != 2'd1 || flash_address[11:0] == 0)) ||
+                              (write_data[1:0] != 2'd1 || erase_allowed)) ||
                              (page_mode && write_data == 32'd4 && page_count != 0 &&
-                              {1'b0, flash_address[7:0]} + {4'b0, page_count} <= 9'd256))) begin
+                              {1'b0, flash_address[7:0]} + {4'b0, page_count} <= 9'd256 &&
+                              {1'b0, spi_address} + {20'b0, page_count} <= USER_END))) begin
                             command <= write_data[2:0];
                             page_mode <= 0;
                             if (write_data == 32'd4) begin
@@ -167,11 +179,11 @@ module stage3_flash_writer #(parameter [24:0] TIMEOUT_CYCLES = 25'd25000000)(
                             end else begin
                                 phase <= OPERATION;
                                 tx_shift <= command == 3'd1 ?
-                                    {8'h20, 5'b0, flash_address, 8'b0} :
-                                    {8'h02, 5'b0, flash_address, program_data};
+                                    {ERASE_OPCODE, spi_address, 8'b0} :
+                                    {8'h02, spi_address, program_data};
                                 remaining <= command == 3'd4 ? 31 :
                                              command == 3'd1 ? 31 : 39;
-                                spi_mosi <= 0;
+                                spi_mosi <= command == 3'd1 ? ERASE_OPCODE[7] : 1'b0;
                                 spi_cs_n <= 0;
                                 state <= SHIFT;
                             end

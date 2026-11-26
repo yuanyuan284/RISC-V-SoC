@@ -1,0 +1,111 @@
+# Arty A7-35T：W3–W6（BSCANE2 JTAG / 16 MiB QSPI XIP / 双槽合并版 / 50 MHz 性能核）
+
+本文件记录 Digilent **Arty A7-35T Rev E（`xc7a35ticsg324-1L`）+ Vivado 2024.2** 上 W3（CPU JTAG/OpenOCD/GDB）、W4（板载 16 MiB QSPI Flash 探测、整片双读备份、24 位 XIP 与写保护）、W5（合并版 + 双槽断电安全更新 BootROM）以及 W6（50 MHz 性能 CPU）的实现、仿真、Vivado 资源/时序与实板验收。
+
+> **持久化边界声明**：截至 2026-11-26，本文件所有实板操作均仅执行 **FPGA SRAM 易失配置（L3）** 与 **QSPI Flash 只读探测/整片双读备份**，**未对板载 S25FL128S QSPI Flash 执行任何擦除或编程**。L4 持久化写入须先由用户确认目标用户区范围（`0xE00000..0xE3FFFF`）后再执行。
+
+## 1. CPU 与架构变更（`GenArtyCpu.scala`）
+
+新建 [rtl/cpu/GenArtyCpu.scala](../../rtl/cpu/GenArtyCpu.scala) 生成 Artix-7 专用同步复位 CPU `VexRiscvArty`，两种配置共享 4 KiB 单路指令缓存、Wishbone I/D 总线和 `EmbeddedRiscvJtag(withTap = false, withTunneling = true)`：
+
+- **基础版（`arty`，25 MHz）**：用于 `debug`、`xip`、`dual` 变体，1 个硬件触发器，通过 Artix-7 `BSCANE2`（`JTAG_CHAIN = 1`，即 `USER1`）隧道复用单根板载 USB 线完成 OpenOCD/GDB 调试，无需外接 Pmod JTAG 探针。
+- **性能版（`arty-fast`，50 MHz，W6）**：开启全部寄存器前递旁路（`bypassExecute / bypassMemory / bypassWriteBack / bypassWriteBackBuffer = true`）、恢复可读写 `mcycle` CSR、扩展至 **2 个硬件断点触发器**。
+
+生成与构建入口：
+
+```powershell
+.\script\build_debug_cpu.ps1 -Variant arty
+.\script\build_debug_cpu.ps1 -Variant arty-fast
+.\script\build_arty_a7_unified.ps1 -Mode debug
+.\script\build_arty_a7_unified.ps1 -Mode xip
+.\script\build_arty_a7_unified.ps1 -Mode dual
+.\script\build_arty_a7_unified.ps1 -Mode performance
+.\script\build_rtos_firmware.ps1 -ClockMHz 50 -OutputDir build/arty_a7_performance/firmware
+.\script\build_unified_firmware.ps1 -Layout arty-a
+.\script\build_unified_firmware.ps1 -Layout arty-b
+```
+
+## 2. 板载 16 MiB QSPI Flash 只读探测与双读备份（W4 前置）
+
+使用只读诊断位流 `rtl/arty_a7/arty_a7_flash_probe.v`（仅包含 `0x9F` RDID、`0x5A` SFDP、`0x03` READ，无任何写/擦指令，且通过 `uart_rx` 按 2 KiB 分块流控 `G` 防 USB-UART 丢字节）与 `script/read_arty_a7_flash.py` 完成两轮独立整片读取：
+
+- **探测芯片**：`JEDEC = 01 20 18 4d 01 80`（Spansion/Infineon **S25FL128S**，16 MiB，64 KiB 统一扇区，块擦命令 `0xD8`）。
+- **整片双读备份**：`build/arty_a7_next/flash_backup_paced/flash.bin`（16,777,216 B，两轮独立下载读出 SHA-256 完全一致：`bdaa466fa29f6dd85dcfdf12e1d9a6e4c695cfd83d6c86c31535c5dc94bccb25`）。
+- **出厂扇区占用分析**（以 64 KiB 扇区统计非 `0xFF` 区间）：
+  - `0x000000..0x21FFFF`（34 扇区，首 4 字 `0x70001197 0x73818193 0x70010117 0xff810113`）
+  - `0x400000..0x45FFFF`（6 扇区）
+  - `0x800000..0xA1FFFF`（34 扇区）
+  - **`0xE00000..0xFFFFFF`（顶部 2 MiB，32 扇区）全片为 `0xFF` 空白**。
+- **失败记录保留**：此前无流控 2 Mbps 连续读出在 `flash_backup/read1`（16,776,456 B）与 `flash_backup_verified/read1`（16,718,823 B）出现丢字节截断，已保留现场不计为有效备份；加入 2 KiB 主机握手流控后双读零误差通过。
+
+## 3. 24 位 QSPI XIP、写保护与双槽分区（W4 / W5）
+
+- 物理引脚与 `CCLK`：`rtl/arty_a7/arty_a7_qspi_io.v` 实例化 `STARTUPE2`（通过 `USRCCLKO` 驱动配置时钟，上电发送 4 个空闲脉冲后置 `ready`），约束见 `constraints/arty_a7_qspi.xdc`（`CS#=L13`、`DQ0..3=K17/K18/L14/M14`，非活跃态 `DQ2/DQ3` 上拉保持 `WP#/HOLD#` 为高）。
+- 24 位地址与硬件写保护：`stage3_flash_read.v` 参数化支持 24 位字节地址（映射 `0x30000000..0x30FFFFFF`）；`stage3_flash_writer.v` 参数化支持 24 位地址、64 KiB 块擦除（`ERASE_SHIFT=16`、`ERASE_OPCODE=0xD8`）以及双边界硬件写保护 `[USER_START, USER_END) = [0xE00000, 0xE40000)`，越界访问直接置错误位 `status[2]` 且不发任何 SPI 写/擦命令。
+- 双槽布局（`fw/flash/arty_slots.h`、`script/plan_arty_slot_update.py`、`rtl/arty_a7/arty_a7_unified_top.v` 一致校验）：
+  - 槽 A：`0xE00000..0xE0FFFF`（XIP `0x30E00000`，入口 `0x30E00010`）
+  - 槽 B：`0xE10000..0xE1FFFF`（XIP `0x30E10000`，入口 `0x30E10010`）
+  - 提交记录 M0 / M1：`0xE20000` / `0xE30000`（16 B `SLT1` + 代号/槽位 + 镜像 CRC32 + 记录 CRC32）
+  - 双槽 BootROM（`fw/flash/bootrom.c` `-DARTY_DUAL_SLOT`）按最新有效记录启动，遇撕裂提交或载荷 CRC 失败自动回退上一有效槽，全无效时回退 `BOOT UART 64K`。
+
+## 4. L0 主机测试与 L1 RTL 仿真（2026-11-26）
+
+- **L0 主机回归**：`python3 -B script/run_tests.py` → **181 项中 160 通过、21 跳过**（新增 `tb/python/test_arty_a7_unified.py` 与 `tb/python/test_arty_slot_update.py`，校验地址一致、写保护逻辑、规划器与探针只读性）。
+- **L1 24 位 Flash 写控制器与读桥仿真**：`tb/stage3/tb_arty_flash_writer.v` 在 Icarus Verilog 通过（验证 `<0xE00000`、`>=0xE40000` 保护拒绝、`0xD8` 64 KiB 块擦、页编程与 24 位读回）；旧 19 位 `tb_flash_writer.v` 与 `tb_flash_read.v` 回归均通过。
+- **L1 双槽 BootROM 整机仿真**：`tb/stage3/tb_arty_dual_boot.v`（证据 `build/arty_a7_next/sim/arty_dual_boot.log`）在真实 `VexRiscvArty` + `stage3_unified_soc` 上通过 5 个场景：
+  1. 空记录默认启动槽 A（`PASS blank records boot slot A`）
+  2. 新代号记录优先启动槽 B（`PASS newest valid commit boots slot B`）
+  3. 槽 B 提交记录撕裂（CRC 尾字 `0xFFFFFFFF`）回退槽 A（`PASS torn commit keeps prior slot A`）
+  4. 槽 B 载荷 CRC 损坏回退槽 A（`PASS bad B payload CRC keeps slot A`）
+  5. 两槽皆无效回退 `BOOT UART 64K`（`PASS no valid slot falls back to BootROM UART`）
+
+## 5. L2 Vivado 2024.2 布局布线与时序结果（`xc7a35ticsg324-1L`）
+
+四个 Arty 统一变体均 0 布线错误、0 时序违例、`write_bitstream` 0 Errors / 0 Warnings：
+
+| 变体 | 主频 | Slice LUT | Slice REG | BRAM | WNS / WHS | 布线后 DRC | 位流 SHA-256（2,192,128 B） |
+|---|---:|---:|---:|---:|---|---|---|
+| `arty_a7_debug`（W3） | 25 MHz | 2,463 (11.84%) | 2,057 (4.94%) | 20.5 (41.0%) | +7.837 / +0.043 ns | 8 条（3 `BUFC-1` + 5 LUT 配对） | `510485c6...78382dc0` |
+| `arty_a7_xip`（W4） | 25 MHz | 2,487 (11.96%) | 2,090 (5.02%) | 20.5 (41.0%) | +7.493 / +0.047 ns | 7 条（3 `BUFC-1` + 4 LUT 配对） | `db3f7f44...54b094b` |
+| `arty_a7_dual`（W5 合并版） | 25 MHz | 2,686 (12.91%) | 2,214 (5.32%) | 20.5 (41.0%) | +7.620 / +0.066 ns | 10 条（3 `BUFC-1` + 7 LUT 配对） | `4b8e2b45...c3cb3d27` |
+| `arty_a7_performance`（W6） | **50 MHz** | 2,744 (13.19%) | 2,263 (5.44%) | 20.5 (41.0%) | +7.421 / +0.012 ns | 9 条（3 `BUFC-1` + 6 LUT 配对） | `652cfba6...bf600c83` |
+
+## 6. L3 实板易失验收结果（2026-11-26，单根板载 USB，0 Flash 写入）
+
+### 6.1 W3：`arty_a7_debug` 单线 `BSCANE2` JTAG / OpenOCD / GDB
+
+- `script/arty_a7_d2xx_jtag.py` 通过板载 FTDI D2XX 通道 A（`210319B0C531A`）向 OpenOCD `remote_bitbang` 桥接，配合 `script/openocd/board-arty-a7-bscan.cfg`（`riscv use_bscan_tunnel 6 1`）：
+  - TAP 枚举 `0x0362d093`（Xilinx Artix-7），识别 RISC-V hart `XLEN=32, misa=0x40001100`，`1 triggers`。
+  - 64 KiB RAM 末字 `0x8000FFFC` 读写校验通过（`RAM_LAST_WORD_OK`）。
+  - GDB 批量验收通过：ELF 下载校验、硬件断点、指令单步（`stepi`）、变量校验（`result=9 data=7`）、软件断点、C 源码单步、`monitor resume` 后 `detach`（证据 `build/arty_a7_next/openocd_tap.log`、`openocd_cpu.log`、`gdb_validation.log`）。
+
+### 6.2 W4 + W5：`arty_a7_dual` 合并版（FreeRTOS + 24 位 XIP 实读 + 写保护 + GDB）
+
+证据目录：`build/arty_a7_dual/hardware_ro_20261126/`
+
+1. **真实 QSPI XIP 只读 + 写保护硬件验收（`validate_arty_a7_jtag.py xip-ro`）**：
+   - 经 `STARTUPE2` + Wishbone SPI 读桥从 `0x30000000` 读出 `0x70001197 0x73818193 0x70010117 0xff810113`，与已验证的 16 MiB 双读备份 `@0x000000` **逐位一致**；`0x30800000` 与 `0x30E00000` 均为 `0xFFFFFFFF`。
+   - `FLASH_READ_COUNT = 0xf`（15 次 SPI 事务 = BootROM 检查 M0/M1/Slot A 的 3 次 + 本次 12 次读字）。
+   - 硬件写保护：`WRITER_INIT_STATUS = 0x80`，向 `< USER_START`（`0x00DF0000`）与 `>= USER_END`（`0x00E40000`）发起擦除请求均被硬件直接拒绝（`WRITER_LOW_GUARD = 0x84`、`WRITER_HIGH_GUARD = 0x84`，0 SPI 写操作）。
+2. **双槽 BootROM 回退 + FreeRTOS V11.1.0 实板验收**：
+   - 因 `0xE00000..0xE3FFFF` 全为空白 `0xFF`，双槽 BootROM 检查完记录扇区与槽 A 后自动回退 `BOOT UART 64K`，通过 COM5 上传 15,800 B `freertos.bin`，自检通过（`tick=66 switches=101 queue=14 msip=1 plic=1`）、UART IRQ 应答通过、5 条递增心跳间隔 0.992–1.008 s。
+3. **合并版 GDB 验收**：同位流下完整通过 GDB ELF 下载、软/硬件断点、单步、变量校验与 `resume + detach`。
+
+### 6.3 W6：`arty_a7_performance`（50 MHz + 寄存器前递 + `mcycle` + 2 硬件断点）
+
+证据目录：`build/arty_a7_performance/hardware_20261126/`
+
+1. **50 MHz FreeRTOS V11.1.0 实板验收**：
+   - COM5 接收 `BOOT UART 64K`（50 MHz 下波特率分频 433 精确匹配），上传 50 MHz 编译的 15,800 B `build/arty_a7_performance/firmware/freertos.bin`。
+   - `FREERTOS PASS`（`tick=66 switches=99 queue=14 msip=1 plic=1`）、`uart_interrupt_task_passed=true`、10 条递增心跳（`tick=1070..10088`，`0.990 s..10.013 s`，精确 1.00 s 周期证明 50 MHz 时钟与 CLINT 分频实板成立）。
+2. **50 MHz `mcycle` 与 2 硬件触发器验收（`validate_arty_a7_jtag.py perf`）**：
+   - `MCYCLE_BEFORE = 0xca3833af` → `MCYCLE_AFTER = 0xca8a08b1`（增量 5,362,946 周期，证实 `mcycle` 实时自增）。
+   - `Info : [arty.cpu] Found 2 triggers`、`TWO_HW_BP_OK`（双硬件断点同时装载成功）。
+3. **50 MHz GDB 验收**：完整通过 GDB ELF 下载、校验、软/硬断点、指令/源码单步与恢复运行。
+
+## 7. 下一步：L4 持久化写入前所需授权
+
+当前所有代码、双读整片备份、双槽镜像（`build/arty_a7_dual/arty-a/freertos_xip.bin` 与 `arty-b/freertos_xip.bin`，各 15,908 B）与硬件保护验证均已就绪。待用户确认以下范围后，方可进入 **L4 持久化实板验收**：
+
+- **方案 A（推荐，不改动出厂配置区）**：仅擦写空白用户区 `0xE00000..0xE3FFFF`（4 个 64 KiB 扇区，Slot A/B + Record M0/M1），配合 SRAM 加载 `arty_a7_dual` 验证双槽 XIP 启动、A→B 更新与断电撕裂恢复，随后逐扇区读回比对。
+- **方案 B（完全冷启动持久化）**：除 `0xE00000..0xE3FFFF` 外，另将 `arty_a7_dual` 位流写入配置区 `0x000000..0x21FFFF`（覆盖出厂演示位流；已存完整 16 MiB 双读备份 `flash.bin` 可恢复），实现真正断电上电自启 FreeRTOS XIP。

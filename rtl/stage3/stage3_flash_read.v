@@ -1,8 +1,8 @@
-// Read-only Wishbone bridge for the EF2 internal SPI flash (03h command).
-// The CPU's one-way I-cache supplies instruction-line caching above this port.
-module stage3_flash_read(
+// Read-only Wishbone bridge for SPI NOR (03h, three address bytes).
+// The CPU's I-cache supplies instruction-line caching above this port.
+module stage3_flash_read #(parameter ADDRESS_BITS = 19)(
     input wire clk, reset, cycle, strobe,
-    input wire [16:0] address,
+    input wire [ADDRESS_BITS-3:0] address,
     output reg [31:0] read_data = 0,
     output reg [31:0] read_count = 0,
     output reg ack = 0,
@@ -33,8 +33,7 @@ module stage3_flash_read(
             case (state)
                 IDLE: if (cycle && strobe && !ack) begin
                     read_count <= read_count + 1'b1;
-                    // 19-bit byte address, inside the 512 KiB device.
-                    tx_shift <= {8'h03, 5'b0, address, 2'b00};
+                    tx_shift <= {8'h03, {(24-ADDRESS_BITS){1'b0}}, address, 2'b00};
                     spi_mosi <= 1'b0;
                     spi_cs_n <= 0;
                     remaining <= 31;

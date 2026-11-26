@@ -2,6 +2,9 @@
 #define REG(o) (*(volatile uint32_t *)(0x40001000u + (o)))
 #define RAM_BASE 0x80000000u
 #define MAX_IMAGE (65536u - 4096u)
+#ifndef UART_DIVISOR
+#define UART_DIVISOR 216u
+#endif
 
 static void put_byte(uint8_t byte) {
     while (REG(0x40) & 2u) {}
@@ -26,7 +29,7 @@ static uint32_t crc_byte(uint32_t crc, uint8_t byte) {
     return crc;
 }
 void boot_main(void) {
-    REG(0) = 216u;
+    REG(0) = UART_DIVISOR;
     for (;;) {
         const char *banner = "BOOT UART 64K\r\n";
         while (*banner) put_byte((uint8_t)*banner++);

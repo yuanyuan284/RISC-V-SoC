@@ -1,15 +1,18 @@
-param([string]$Kernel)
+param([string]$Kernel,
+      [ValidateSet(25,50,100)][int]$ClockMHz = 25,
+      [string]$OutputDir)
 . (Join-Path $PSScriptRoot 'common.ps1')
 if (!$Kernel) { $Kernel = Join-Path $root 'build/deps/FreeRTOS-Kernel-11.1.0' }
 if (!(Test-Path (Join-Path $Kernel 'tasks.c'))) { throw 'Run bootstrap_freertos.ps1 first' }
 $source = Join-Path $root 'fw/rtos'
-$build = Join-Path $root 'build/rtos'
+$build = if ($OutputDir) { $OutputDir } else { Join-Path $root 'build/rtos' }
 $port = Join-Path $Kernel 'portable/GCC/RISC-V'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 $cc = Join-Path $ToolchainDefault 'riscv-none-elf-gcc.exe'
 $objcopy = Join-Path $ToolchainDefault 'riscv-none-elf-objcopy.exe'
 $size = Join-Path $ToolchainDefault 'riscv-none-elf-size.exe'
-$flags = @('-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sections',
+$clockHz = $ClockMHz * 1000000
+$flags = @("-DconfigCPU_CLOCK_HZ=${clockHz}UL", '-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sections',
     '-fdata-sections', '-msmall-data-limit=0', '-mno-relax', '-fno-pic',
     '-nostartfiles', '--specs=nano.specs', '--specs=nosys.specs',
     '-Wall', '-Wextra', '-Werror', '-Wl,--gc-sections', '-Wl,--no-relax', '-Wl,--build-id=none',

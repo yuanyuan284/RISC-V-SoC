@@ -2,7 +2,9 @@
 #define SOC_FREERTOS_CONFIG_H
 #include <stdint.h>
 void rtos_fail(const char *reason, unsigned line);
+#ifndef configCPU_CLOCK_HZ
 #define configCPU_CLOCK_HZ 25000000UL
+#endif
 #define configTICK_RATE_HZ 1000
 #define configMTIME_BASE_ADDRESS 0x0200bff8UL
 #define configMTIMECMP_BASE_ADDRESS 0x02004000UL

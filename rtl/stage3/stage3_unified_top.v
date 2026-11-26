@@ -39,7 +39,17 @@ module stage3_unified_top(
         .flash_mosi(flash_mosi), .flash_miso(flash_miso));
 endmodule
 
-module stage3_unified_soc #(parameter [31:0] RESET_VECTOR = 32'h20000000)(
+module stage3_unified_soc #(
+    parameter [31:0] RESET_VECTOR = 32'h20000000,
+    parameter FLASH_ADDRESS_BITS = 19,
+    parameter FLASH_READ_ENABLE = 1,
+    parameter FLASH_WRITE_ENABLE = 1,
+    parameter [23:0] FLASH_USER_START = 24'h050000,
+    parameter [24:0] FLASH_USER_END = 25'h1000000,
+    parameter FLASH_ERASE_SHIFT = 12,
+    parameter [7:0] FLASH_ERASE_OPCODE = 8'h20,
+    parameter [25:0] FLASH_TIMEOUT = 26'd25000000
+)(
     input wire clk, power_reset, board_reset, rx,
     output wire tx,
     input wire jtag_tck, jtag_tms, jtag_tdi,
@@ -48,7 +58,13 @@ module stage3_unified_soc #(parameter [31:0] RESET_VECTOR = 32'h20000000)(
     input wire flash_miso
 );
     wire ndmreset, stop_time;
+`ifdef ARTY_A7_TUNNEL
+    reg debug_request_reset = 0;
+    always @(posedge clk) debug_request_reset <= ndmreset;
+    wire reset = power_reset | board_reset | debug_request_reset;
+`else
     wire reset = power_reset | board_reset | ndmreset;
+`endif
     wire ic, is, iw, ia, ie, dc, ds, dw, da, de;
     wire [29:0] iad, dad;
     wire [31:0] idw, ddw, read_data;
@@ -76,8 +92,9 @@ module stage3_unified_soc #(parameter [31:0] RESET_VECTOR = 32'h20000000)(
     wire plic_select = address[31:22] == (32'h0c000000 >> 22);
     wire event_select = address == 32'h40002000;
     wire flash_count_select = address[31:12] == (32'h40003000 >> 12);
-    wire flash_writer_select = address[31:12] == (32'h40004000 >> 12);
-    wire flash_select = address[31:19] == (32'h30000000 >> 19);
+    wire flash_writer_select = FLASH_WRITE_ENABLE && address[31:12] == (32'h40004000 >> 12);
+    wire flash_select = FLASH_READ_ENABLE &&
+        address[31:FLASH_ADDRESS_BITS] == (32'h30000000 >> FLASH_ADDRESS_BITS);
     wire [31:0] rom_data, ram_data, uart_data, clint_data, plic_data;
     wire [31:0] event_data, flash_data, flash_read_count, flash_writer_data;
     wire rom_ack, ram_ack, uart_ack, clint_ack, plic_ack, event_ack;
@@ -140,13 +157,16 @@ module stage3_unified_soc #(parameter [31:0] RESET_VECTOR = 32'h20000000)(
         .cycle(cycle && event_select), .strobe(strobe),
         .write_enable(write_enable), .select(select), .write_data(write_data),
         .read_data(event_data), .ack(event_ack), .irq(event_irq));
-    stage3_flash_read flash(.clk(clk), .reset(reset),
+    stage3_flash_read #(.ADDRESS_BITS(FLASH_ADDRESS_BITS)) flash(.clk(clk), .reset(reset),
         .cycle(cycle && flash_select && !write_enable && !flash_writer_busy),
-        .strobe(strobe), .address(address[18:2]), .read_data(flash_data),
+        .strobe(strobe), .address(address[FLASH_ADDRESS_BITS-1:2]), .read_data(flash_data),
         .read_count(flash_read_count), .ack(flash_ack),
         .spi_cs_n(reader_cs_n), .spi_sck(reader_sck),
         .spi_mosi(reader_mosi), .spi_miso(flash_miso));
-    stage3_flash_writer writer(.clk(clk), .reset(power_reset),
+    stage3_flash_writer #(.ADDRESS_BITS(FLASH_ADDRESS_BITS), .USER_START(FLASH_USER_START),
+        .USER_END(FLASH_USER_END),
+        .ERASE_SHIFT(FLASH_ERASE_SHIFT), .ERASE_OPCODE(FLASH_ERASE_OPCODE),
+        .TIMEOUT_CYCLES(FLASH_TIMEOUT)) writer(.clk(clk), .reset(power_reset),
         .cycle(cycle && flash_writer_select), .strobe(strobe),
         .write_enable(write_enable), .reg_address(address[3:0]),
         .select(select), .write_data(write_data),
@@ -157,11 +177,29 @@ module stage3_unified_soc #(parameter [31:0] RESET_VECTOR = 32'h20000000)(
     assign flash_sck = flash_writer_busy ? writer_sck : reader_sck;
     assign flash_mosi = flash_writer_busy ? writer_mosi : reader_mosi;
 
+`ifdef ARTY_A7_TUNNEL
+    wire scan_clock, scan_tdi, scan_tdo, scan_select;
+    wire scan_capture, scan_shift, scan_update, scan_reset;
+    BSCANE2 #(.JTAG_CHAIN(4)) scan(
+        .TCK(scan_clock), .TDI(scan_tdi), .TDO(scan_tdo), .SEL(scan_select),
+        .CAPTURE(scan_capture), .SHIFT(scan_shift), .UPDATE(scan_update), .RESET(scan_reset),
+        .DRCK(), .RUNTEST(), .TMS()
+    );
+    assign jtag_tdo = 1'b0;
+    VexRiscvArty cpu(.clk(clk), .reset(reset), .debugReset(power_reset),
+        .ndmreset(ndmreset), .stoptime(stop_time), .externalResetVector(RESET_VECTOR),
+        .scan_clk(scan_clock), .jtagInstruction_tdi(scan_tdi), .jtagInstruction_tdo(scan_tdo),
+        .jtagInstruction_enable(scan_select), .jtagInstruction_capture(scan_capture),
+        .jtagInstruction_shift(scan_shift), .jtagInstruction_update(scan_update),
+        .jtagInstruction_reset(scan_reset),
+`else
     VexRiscvUnified cpu(.clk(clk), .reset(reset), .debugReset(power_reset),
         .ndmreset(ndmreset), .stoptime(stop_time),
         .externalResetVector(RESET_VECTOR),
         .jtag_tck(jtag_tck), .jtag_tms(jtag_tms), .jtag_tdi(jtag_tdi),
-        .jtag_tdo(jtag_tdo), .timerInterrupt(timer_irq),
+        .jtag_tdo(jtag_tdo),
+`endif
+        .timerInterrupt(timer_irq),
         .externalInterrupt(external_irq), .softwareInterrupt(software_irq),
         .iBusWishbone_CYC(ic), .iBusWishbone_STB(is), .iBusWishbone_WE(iw),
         .iBusWishbone_ADR(iad), .iBusWishbone_DAT_MOSI(idw),

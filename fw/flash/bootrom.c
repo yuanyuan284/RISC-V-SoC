@@ -3,8 +3,12 @@
 #define REG(o) (*(volatile uint32_t *)(0x40001000u + (o)))
 #define RAM_BASE 0x80000000u
 #define MAX_IMAGE (65536u - 4096u)
+#ifndef FLASH_HEADER
 #define FLASH_HEADER 0x30050000u
-#define FLASH_ENTRY (FLASH_HEADER + 16u)
+#endif
+#ifndef UART_DIVISOR
+#define UART_DIVISOR 216u
+#endif
 #define FLASH_MAGIC 0x31504958u
 #define FLASH_MAX_IMAGE (65536u - 16u)
 
@@ -30,13 +34,18 @@ static uint32_t crc_byte(uint32_t crc, uint8_t byte) {
         crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
     return crc;
 }
-static void try_flash(void) {
-    volatile const uint32_t *header = (volatile const uint32_t *)FLASH_HEADER;
-    if (header[0] != FLASH_MAGIC) return;
+#ifdef ARTY_DUAL_SLOT
+#include "arty_slots.h"
+#endif
+
+static void try_flash(uint32_t base, int committed, uint32_t expected_crc) {
+    uint32_t entry = base + 16u;
+    volatile const uint32_t *header = (volatile const uint32_t *)(uintptr_t)base;
+    if (header[0] != FLASH_MAGIC || (committed && header[3] != expected_crc)) return;
     uint32_t length = header[1];
     if (!length || length > FLASH_MAX_IMAGE || (length & 3u) ||
-        header[2] != FLASH_ENTRY) return;
-    volatile const uint32_t *image = (volatile const uint32_t *)FLASH_ENTRY;
+        header[2] != entry) return;
+    volatile const uint32_t *image = (volatile const uint32_t *)(uintptr_t)entry;
     uint32_t crc = 0xffffffffu;
     for (uint32_t i = 0; i < length / 4u; ++i) {
         uint32_t word = image[i];
@@ -46,13 +55,28 @@ static void try_flash(void) {
     if ((crc ^ 0xffffffffu) == header[3]) {
         const char *banner = "BOOT FLASH\r\n";
         while (*banner) put_byte((uint8_t)*banner++);
-        ((void (*)(void))FLASH_ENTRY)();
+        ((void (*)(void))(uintptr_t)entry)();
         for (;;) {}
     }
 }
 void boot_main(void) {
-    REG(0) = 216u;
-    try_flash();
+    REG(0) = UART_DIVISOR;
+#ifdef ARTY_DUAL_SLOT
+    uint32_t first_generation = 0, second_generation = 0;
+    uint32_t first_crc = 0, second_crc = 0;
+    int first = arty_read_record(ARTY_RECORD_A, &first_generation, &first_crc);
+    int second = arty_read_record(ARTY_RECORD_B, &second_generation, &second_crc);
+    if (second_generation > first_generation) {
+        if (second >= 0) try_flash(arty_slot_address(second), 1, second_crc);
+        if (first >= 0) try_flash(arty_slot_address(first), 1, first_crc);
+    } else {
+        if (first >= 0) try_flash(arty_slot_address(first), 1, first_crc);
+        if (second >= 0) try_flash(arty_slot_address(second), 1, second_crc);
+    }
+    try_flash(ARTY_SLOT_A, 0, 0);
+#else
+    try_flash(FLASH_HEADER, 0, 0);
+#endif
     for (;;) {
         const char *banner = "BOOT UART 64K\r\n";
         while (*banner) put_byte((uint8_t)*banner++);

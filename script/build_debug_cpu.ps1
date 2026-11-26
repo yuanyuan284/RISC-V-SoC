@@ -2,7 +2,7 @@ param(
     [string]$VexSource,
     [string]$JavaExecutable,
     [string]$SbtLauncher,
-    [ValidateSet('debug','rtos','unified')][string]$Variant = 'debug'
+    [ValidateSet('debug','rtos','unified','arty','arty-fast')][string]$Variant = 'debug'
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 $revision = 'baf7dc82f855eddaf5b0a20a6802c526f127e38a'
@@ -29,11 +29,15 @@ $build = Join-Path $root "build/cpu-$Variant"
 $generator = switch ($Variant) {
     'rtos' { 'GenRtosCpu' }
     'unified' { 'GenUnifiedCpu' }
+    'arty' { 'GenArtyCpu' }
+    'arty-fast' { 'GenArtyCpu' }
     default { 'GenDebugCpu' }
 }
 $definition = switch ($Variant) {
     'rtos' { 'VexRiscvRtos' }
     'unified' { 'VexRiscvUnified' }
+    'arty' { 'VexRiscvArty' }
+    'arty-fast' { 'VexRiscvArty' }
     default { 'VexRiscvDebug' }
 }
 $deps = Join-Path $root 'build/deps'
@@ -53,7 +57,8 @@ if ($env:HTTPS_PROXY) {
 }
 Push-Location $VexSource
 try {
-    & $JavaExecutable @options -jar $SbtLauncher "runMain soc.$generator $($build.Replace('\','/'))"
+    $profile = if ($Variant -eq 'arty-fast') { ' performance' } else { '' }
+    & $JavaExecutable @options -jar $SbtLauncher "runMain soc.$generator $($build.Replace('\','/'))$profile"
     if ($LASTEXITCODE) { throw "$Variant CPU generation failed" }
 } finally { Pop-Location }
 if (!(Test-Path (Join-Path $build "$definition.v"))) { throw "Generated $Variant CPU is missing" }

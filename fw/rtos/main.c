@@ -135,7 +135,7 @@ static void monitor(void *argument) {
     }
 }
 int main(void) {
-    MMIO(UART_BASE) = 216;
+    MMIO(UART_BASE) = (configCPU_CLOCK_HZ + 57600u) / 115200u - 1u;
     puts_uart("FREERTOS START V11.1.0 RV32IM 64K tick=1000Hz\r\n");
     MMIO(PLIC_BASE + 4) = 1; MMIO(PLIC_BASE + 8) = 2;
     MMIO(PLIC_BASE + 0x2000) = 6; MMIO(PLIC_BASE + 0x200000) = 0;

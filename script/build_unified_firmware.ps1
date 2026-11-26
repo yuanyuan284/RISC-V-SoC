@@ -1,9 +1,16 @@
-param([string]$Kernel)
+param([string]$Kernel,
+      [ValidateSet('legacy','arty-a','arty-b')][string]$Layout = 'legacy')
 . (Join-Path $PSScriptRoot 'common.ps1')
 if (!$Kernel) { $Kernel = Join-Path $root 'build/deps/FreeRTOS-Kernel-11.1.0' }
 if (!(Test-Path (Join-Path $Kernel 'tasks.c'))) { throw 'Run bootstrap_freertos.ps1 first' }
 $source = Join-Path $root 'fw/rtos'
-$build = Join-Path $root 'build/unified'
+$entry = switch ($Layout) {
+    'arty-a' { '0x30e00010' }
+    'arty-b' { '0x30e10010' }
+    default { '0x30050010' }
+}
+$build = if ($Layout -eq 'legacy') { Join-Path $root 'build/unified' }
+         else { Join-Path $root "build/arty_a7_dual/$Layout" }
 $port = Join-Path $Kernel 'portable/GCC/RISC-V'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 $cc = Join-Path $ToolchainDefault 'riscv-none-elf-gcc.exe'
@@ -15,7 +22,7 @@ $flags = @('-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sectio
     '-I', (Join-Path $Kernel 'include'), '-I', $port,
     '-I', (Join-Path $port 'chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions'))
 $linkFlags = @('-nostartfiles', '--specs=nano.specs', '--specs=nosys.specs',
-    '-Wl,--gc-sections', '-Wl,--no-relax', '-Wl,--build-id=none',
+    '-Wl,--gc-sections', '-Wl,--no-relax', '-Wl,--build-id=none', "-Wl,--defsym,xip_entry=$entry",
     '-T', (Join-Path $source 'app_xip.ld'))
 $inputs = @((Join-Path $source 'start_xip.S'), (Join-Path $source 'main.c'),
     (Join-Path $source 'registers.S'), (Join-Path $Kernel 'queue.c'),
@@ -37,6 +44,6 @@ try {
     if ($LASTEXITCODE) { throw 'FreeRTOS XIP BIN export failed' }
     & $size 'freertos_xip.elf'
     if ($LASTEXITCODE) { throw 'FreeRTOS XIP size inspection failed' }
-    & $Python (Join-Path $PSScriptRoot 'prepare_unified_xip_image.py')
+    & $Python -B (Join-Path $PSScriptRoot 'prepare_unified_xip_image.py') --output $build --entry $entry
     if ($LASTEXITCODE) { throw 'FreeRTOS XIP image validation failed' }
 } finally { Pop-Location }
