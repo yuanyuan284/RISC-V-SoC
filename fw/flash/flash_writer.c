@@ -1,7 +1,14 @@
 #include "flash_writer.h"
 
+#ifndef FLASH_USER_START
 #define FLASH_USER_START 0x50000u
+#endif
+#ifndef FLASH_SIZE
 #define FLASH_SIZE 0x80000u
+#endif
+#ifndef FLASH_SECTOR_SIZE
+#define FLASH_SECTOR_SIZE 4096u
+#endif
 #define FLASH_MMIO 0x40004000u
 #define FLASH_READ_BASE 0x30000000u
 #define FLASH_BUSY 1u
@@ -31,12 +38,12 @@ static int wait_done(void) {
 
 int flash_erase_sector(uint32_t offset) {
     if (offset < FLASH_USER_START || offset >= FLASH_SIZE ||
-        (offset & 0xfffu)) return FLASH_INVALID;
+        (offset & (FLASH_SECTOR_SIZE - 1u))) return FLASH_INVALID;
     writer[0] = offset;
     writer[2] = 1u;
     int result = wait_done();
     if (result != FLASH_OK) return result;
-    for (uint32_t i = 0; i < 4096u; ++i)
+    for (uint32_t i = 0; i < FLASH_SECTOR_SIZE; ++i)
         if (read_byte(offset + i) != 0xffu) return FLASH_VERIFY_FAILED;
     return FLASH_OK;
 }

@@ -2,7 +2,7 @@
 
 本文件记录 Digilent **Arty A7-35T Rev E（`xc7a35ticsg324-1L`）+ Vivado 2024.2** 上 W3（CPU JTAG/OpenOCD/GDB）、W4（板载 16 MiB QSPI Flash 探测、整片双读备份、24 位 XIP 与写保护）、W5（合并版 + 双槽断电安全更新 BootROM）以及 W6（50 MHz 性能 CPU）的实现、仿真、Vivado 资源/时序与实板验收。
 
-> **持久化边界声明**：截至 2026-11-26，本文件所有实板操作均仅执行 **FPGA SRAM 易失配置（L3）** 与 **QSPI Flash 只读探测/整片双读备份**，**未对板载 S25FL128S QSPI Flash 执行任何擦除或编程**。L4 持久化写入须先由用户确认目标用户区范围（`0xE00000..0xE3FFFF`）后再执行。
+> **持久化边界声明（2026-11-26 更新）**：经用户明确授权（方案 A），已完成板载 S25FL128S QSPI Flash **空白用户双槽区 `0xE00000..0xE3FFFF`（256 KiB）** 的持久化擦写、逐字节读回与双槽 XIP 实板验收（Slot A 启动、M1 撕裂回退、Slot B 原子切换）；出厂区间 `0x000000..0xA1FFFF` **1 字节未改动**（三段 XIP CRC32 与写前备份完全一致）。FPGA 配置位流区 `0x000000..0x21FFFF` 尚未烧写（方案 B 待用户另行授权），故断电后仍需经 Vivado 加载 SRAM 位流触发 QSPI XIP 启动。
 
 ## 1. CPU 与架构变更（`GenArtyCpu.scala`）
 
@@ -103,9 +103,26 @@
    - `Info : [arty.cpu] Found 2 triggers`、`TWO_HW_BP_OK`（双硬件断点同时装载成功）。
 3. **50 MHz GDB 验收**：完整通过 GDB ELF 下载、校验、软/硬断点、指令/源码单步与恢复运行。
 
-## 7. 下一步：L4 持久化写入前所需授权
+## 7. 方案 A 实板验收：用户双槽区持久写入与 XIP 原子切换（2026-11-26）
 
-当前所有代码、双读整片备份、双槽镜像（`build/arty_a7_dual/arty-a/freertos_xip.bin` 与 `arty-b/freertos_xip.bin`，各 15,908 B）与硬件保护验证均已就绪。待用户确认以下范围后，方可进入 **L4 持久化实板验收**：
+在用户明确授权仅擦写 `0xE00000..0xE3FFFF` 后，落地 M2.2 RAM 常驻串口更新器（`fw/flash/arty_updater.c` / `arty_updater.ld` + `script/arty_flash_update.py`，编译后 2,252 B，链接于 `0x8000B000` 避开运行中 FreeRTOS 的 `.ramtext` I-cache，并在 GDB 装载时清零 `mstatus`/`mie`），配合 `script/validate_arty_xip_boot.py` 在真实板载 S25FL128S 上完成全流程验收。证据目录：`build/arty_a7_dual/l4_option_a_20261126/`。
 
-- **方案 A（推荐，不改动出厂配置区）**：仅擦写空白用户区 `0xE00000..0xE3FFFF`（4 个 64 KiB 扇区，Slot A/B + Record M0/M1），配合 SRAM 加载 `arty_a7_dual` 验证双槽 XIP 启动、A→B 更新与断电撕裂恢复，随后逐扇区读回比对。
-- **方案 B（完全冷启动持久化）**：除 `0xE00000..0xE3FFFF` 外，另将 `arty_a7_dual` 位流写入配置区 `0x000000..0x21FFFF`（覆盖出厂演示位流；已存完整 16 MiB 双读备份 `flash.bin` 可恢复），实现真正断电上电自启 FreeRTOS XIP。
+1. **槽 A 首次持久写入与自主 XIP 启动（无 UART 镜像上传）**：
+   - 经 `stage3_flash_writer` 执行真实 `0xD8` 64 KiB 块擦（`0xE00000..0xE0FFFF`）与 16 B 突发编程写入 15,944 B `arty-a/freertos_xip.xip`（`SHA-256 = 84e531b6...2a2b29c`）；64 KiB 整扇区读回（`slot_a_readback.bin`）逐字节一致。
+   - 重新配置 FPGA SRAM 触发干净复位后，COM5 自主捕获：`BOOT FLASH` → `FREERTOS START V11.1.0 RV32IM 64K tick=1000Hz` → `SLOT A 0x30e00010` → `FREERTOS PASS tick=77 switches=86 queue=16 msip=1 plic=1` → `UART IRQ PASS count=1` → 5 条递增 `RTOS ALIVE` 心跳（`boot_slot_a/xip_validation.json`）。
+2. **模拟提交撕裂（断电窗口）实板回退验证**：
+   - 在运行中的 XIP FreeRTOS 上通过 `BSCANE2` JTAG 接管并加载 `arty_updater.elf`（`0x8000B000`），写入 M0 提交记录（`gen=1 → Slot A`，`0xE20000`），擦写槽 B（`0xE10000`，15,944 B `arty-b/freertos_xip.xip`，64 KiB 整扇区读回逐字节一致），随后故意只写 M1 前 12 字节（`0xE30000`，保留尾字 CRC 为 `0xFFFFFFFF`）。
+   - 重新配置 FPGA SRAM 后，双槽 BootROM 拒绝撕裂的 M1，自动回退有效记录 M0 并从 **`SLOT A 0x30e00010`** 正常启动 FreeRTOS、通过 UART IRQ 与 3 条递增心跳（`boot_torn_m1_fallback_a/xip_validation.json`）。
+3. **完整提交 M1 与原子切换至槽 B**：
+   - 擦除并写入完整 16 字节 M1 记录（`gen=2 → Slot B`，`534c54310200008004c5df910939ba0f`），整区读回 `0xE00000..0xE3FFFF` 全部 262,144 字节（`user_256k_readback.bin`，SHA-256 `ea70765f...81fe009b`）逐字节比对 100% 一致。
+   - 重新配置 FPGA SRAM 后，COM5 自主捕获 `BOOT FLASH` → **`SLOT B 0x30e10010`** → `FREERTOS PASS` → `UART IRQ PASS count=1` → 10 条递增心跳（`tick=1084..10114`，`queue=218..2024`，`boot_slot_b/xip_validation.json`）。
+4. **出厂区间零改动验证**：
+   - 写后通过硬件 XIP 对三段出厂区计算 CRC32，与写前 16 MiB 双读备份 `flash.bin` 完全一致：
+     - `0x000000..0x21FFFF`：`0x180fca34`（一致）
+     - `0x400000..0x45FFFF`：`0xbcd1431c`（一致）
+     - `0x800000..0xA1FFFF`：`0xd7fd42b8`（一致）
+5. **故障记录保留**：首轮将 `arty_updater.elf` 链接在 `0x80000000` 从运行中的 XIP FreeRTOS 上由 GDB 装载时，因命中 FreeRTOS `.ramtext` 4 KiB I-cache 残留及未关中断而触发 `FREERTOS FAIL: exception line=4`；迁移至 `0x8000B000` 并在 GDB 装载前清零 `$mstatus`/`$mie` 后连续两轮接管零错误通过。
+
+## 8. 后续可选：方案 B（配置区持久化冷启动）
+
+若需实现“断电上电无需 Vivado 即可完全自启 FreeRTOS XIP”，可由用户确认是否将定版位流（当前 25 MHz `arty_a7_dual`，或合并 50 MHz 性能核 + `LD4..LD7` 状态灯后的终版）经 Vivado `write_cfgmem` 写入配置区 `0x000000..0x21FFFF`（原厂数据已备份在 `flash.bin` 可随时恢复）。

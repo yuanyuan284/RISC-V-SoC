@@ -137,6 +137,9 @@ static void monitor(void *argument) {
 int main(void) {
     MMIO(UART_BASE) = (configCPU_CLOCK_HZ + 57600u) / 115200u - 1u;
     puts_uart("FREERTOS START V11.1.0 RV32IM 64K tick=1000Hz\r\n");
+#ifdef RTOS_SLOT_ID
+    puts_uart(RTOS_SLOT_ID == 0 ? "SLOT A 0x30e00010\r\n" : "SLOT B 0x30e10010\r\n");
+#endif
     MMIO(PLIC_BASE + 4) = 1; MMIO(PLIC_BASE + 8) = 2;
     MMIO(PLIC_BASE + 0x2000) = 6; MMIO(PLIC_BASE + 0x200000) = 0;
     MMIO(MSIP) = 0; MMIO(EVENT) = 0;

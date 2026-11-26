@@ -56,6 +56,19 @@ class ArtyA7UnifiedTests(unittest.TestCase):
             self.assertNotIn(dangerous, probe)
         self.assertIn('chunk_rem', probe)
 
+    def test_arty_flash_updater_enforces_user_window_and_safe_ram_origin(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'script'))
+        import arty_flash_update as upd
+
+        upd.check_write_range(0xe00000, 0x10000)
+        upd.check_write_range(0xe30000, 16)
+        for bad_addr, bad_len in ((0x000000, 16), (0xdf0000, 0x10000), (0xe3fff0, 32), (0xe40000, 16)):
+            with self.assertRaises(ValueError):
+                upd.check_write_range(bad_addr, bad_len)
+        ld = (ROOT / 'fw/flash/arty_updater.ld').read_text(encoding='utf-8')
+        self.assertIn('0x8000B000', ld)
+
 
 if __name__ == '__main__':
     unittest.main()

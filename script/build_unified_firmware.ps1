@@ -21,6 +21,8 @@ $flags = @('-march=rv32im_zicsr', '-mabi=ilp32', '-Os', '-g', '-ffunction-sectio
     '-Wall', '-Wextra', '-Werror', '-I', $source,
     '-I', (Join-Path $Kernel 'include'), '-I', $port,
     '-I', (Join-Path $port 'chip_specific_extensions/RISCV_MTIME_CLINT_no_extensions'))
+if ($Layout -eq 'arty-a') { $flags += '-DRTOS_SLOT_ID=0' }
+elseif ($Layout -eq 'arty-b') { $flags += '-DRTOS_SLOT_ID=1' }
 $linkFlags = @('-nostartfiles', '--specs=nano.specs', '--specs=nosys.specs',
     '-Wl,--gc-sections', '-Wl,--no-relax', '-Wl,--build-id=none', "-Wl,--defsym,xip_entry=$entry",
     '-T', (Join-Path $source 'app_xip.ld'))
